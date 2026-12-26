@@ -521,6 +521,7 @@ func (a *App) msgAssistant(c *ui.Context, p *theme.Palette, ts *threadState, m *
 			}
 		})
 		a.n3aReactionChips(c, p, m, false) // n3a_reactions.go: 9954ba5b
+		msgInterrupted(c, p, m, streaming)
 		if !streaming {
 			a.msgFooter(c, p, ts, m, d, hovered)
 		}

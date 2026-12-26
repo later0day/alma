@@ -126,10 +126,20 @@ function windowsSshProbe(): WindowsSshProbe {
     } catch (e) {
         version = String((e as { stdout?: string }).stdout ?? '');
     }
-    const roots = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')];
-    const gitSsh = roots.filter((r): r is string => !!r).map(r => path.join(r, 'Git', 'usr', 'bin', 'ssh.exe')).find(f => fs.existsSync(f));
+    const roots = [
+        process.env.ProgramW6432,
+        process.env.ProgramFiles,
+        process.env['ProgramFiles(x86)'],
+        process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
+    ];
+    const gitSsh = roots
+        .filter((r): r is string => !!r)
+        .map(r => path.join(r, 'Git', 'usr', 'bin', 'ssh.exe'))
+        .find(f => fs.existsSync(f));
     const probe: WindowsSshProbe = { version: version.trim(), agentHasKeys: gitSsh ? run('ssh-add', ['-l']).code === 0 : false, gitSsh };
-    console.log(`[Remote] ssh on Windows: ${probe.version || 'none'}${gitSsh ? `, Git's at ${gitSsh}` : ''}${probe.agentHasKeys ? ', keys in ssh-agent' : ''} → ${windowsSsh(probe)}`);
+    console.log(
+        `[Remote] ssh on Windows: ${probe.version || 'none'}${gitSsh ? `, Git's at ${gitSsh}` : ''}${probe.agentHasKeys ? ', keys in ssh-agent' : ''} → ${windowsSsh(probe)}`
+    );
     return probe;
 }
 
@@ -138,14 +148,27 @@ function sshMux(): boolean {
     return process.platform !== 'win32';
 }
 
-export function buildSshArgs(host: RemoteHost, opts?: { forTty?: boolean }): string[] {
+export function buildSshArgs(host: RemoteHost, opts?: { forTty?: boolean; independent?: boolean }): string[] {
     const args: string[] = ['-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '-o', 'StrictHostKeyChecking=accept-new'];
     if (!opts?.forTty) {
         args.push('-o', 'BatchMode=yes');
     }
     // ControlMaster multiplexing: unsupported by Windows OpenSSH — skip there.
     if (sshMux()) {
-        args.push('-o', 'ControlMaster=auto', '-o', `ControlPath=${path.join(controlSocketDir(), '%C')}`, '-o', `ControlPersist=${CONTROL_PERSIST_SECONDS}`);
+        if (opts?.independent) {
+            // Explicitly override ~/.ssh/config too. File-helper recovery must
+            // never close a connection that carries an ACP conversation.
+            args.push('-o', 'ControlMaster=no', '-o', 'ControlPath=none');
+        } else {
+            args.push(
+                '-o',
+                'ControlMaster=auto',
+                '-o',
+                `ControlPath=${path.join(controlSocketDir(), '%C')}`,
+                '-o',
+                `ControlPersist=${CONTROL_PERSIST_SECONDS}`
+            );
+        }
     }
     if (host.port) args.push('-p', String(host.port));
     if (host.identityFile) args.push('-i', host.identityFile);
@@ -267,7 +290,11 @@ export function sshTimeout(host: RemoteHost, secs: number, phase: 'sign-in' | 'c
  * Run a POSIX shell script on the host and wait for it. The script is wrapped
  * in `sh -c '...'` so the user's login shell (fish, csh, …) never parses it.
  */
-export function execOnHost(hostId: string, script: string, opts?: { stdin?: Buffer | string; timeoutMs?: number }): Promise<HostExecResult> {
+export function execOnHost(
+    hostId: string,
+    script: string,
+    opts?: { stdin?: Buffer | string; timeoutMs?: number; independent?: boolean }
+): Promise<HostExecResult> {
     return runOnHost(hostId, `sh -c ${shq(script)}`, opts);
 }
 
@@ -275,10 +302,14 @@ export function execOnHost(hostId: string, script: string, opts?: { stdin?: Buff
  * Run `remote` as the host's own shell reads it. A run with no signed-in
  * connection to share gets sshTimeouts.signInGraceMs more.
  */
-async function runOnHost(hostId: string, remote: string, opts?: { stdin?: Buffer | string; timeoutMs?: number; quiet?: boolean }): Promise<HostExecResult> {
+async function runOnHost(
+    hostId: string,
+    remote: string,
+    opts?: { stdin?: Buffer | string; timeoutMs?: number; quiet?: boolean; independent?: boolean }
+): Promise<HostExecResult> {
     const host = getRemoteHost(hostId);
-    const args = [...buildSshArgs(host), host.sshTarget, remote];
-    const signingIn = !(await masterUp(host));
+    const args = [...buildSshArgs(host, opts), host.sshTarget, remote];
+    const signingIn = opts?.independent || !(await masterUp(host));
     const timeoutMs = (opts?.timeoutMs ?? 30_000) + (signingIn ? sshTimeouts.signInGraceMs : 0);
     // A probe's failure is not the host's status.
     const mark = (partial: Omit<RemoteHostStatus, 'checkedAt'>) => {
@@ -294,13 +325,13 @@ async function runOnHost(hostId: string, remote: string, opts?: { stdin?: Buffer
             if (settled) return;
             settled = true;
             let phase: 'sign-in' | 'command' | '' = '';
-            if (sshMux()) phase = signingIn && !(await masterUp(host)) ? 'sign-in' : 'command';
+            if (sshMux() && !opts?.independent) phase = signingIn && !(await masterUp(host)) ? 'sign-in' : 'command';
             child.kill('SIGKILL');
             const { mark: short, message } = sshTimeout(host, Math.round(timeoutMs / 1000), phase);
             mark({ state: 'error', error: short });
             // A master that is up and still didn't run the command may ride a
             // dead connection: nuke the socket so the next attempt handshakes fresh.
-            void resetControlMaster(hostId);
+            if (!opts?.independent) void resetControlMaster(hostId);
             reject(new Error(message));
         }, timeoutMs);
 
@@ -438,7 +469,9 @@ export async function testConnection(hostId: string): Promise<{ ok: boolean; lat
         const lines = result.stdout.split('\n');
         const okIndex = lines.indexOf('__alma_ok__');
         if (okIndex === -1) {
-            const error = (await isWindowsHost(hostId)) ? windowsHostError(getRemoteHost(hostId)).message : result.stderr.trim() || 'Unexpected response from remote shell';
+            const error = (await isWindowsHost(hostId))
+                ? windowsHostError(getRemoteHost(hostId)).message
+                : result.stderr.trim() || 'Unexpected response from remote shell';
             markStatus(hostId, { state: 'error', error });
             return { ok: false, latencyMs, error };
         }

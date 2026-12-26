@@ -287,3 +287,35 @@ func TestBrowseScript(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIndependentSSHTimeoutNeverResetsTheSharedMaster(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh fake")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ssh")
+	logf := filepath.Join(dir, "log")
+	master := filepath.Join(dir, "master")
+	os.WriteFile(bin, []byte(slowSSH), 0o755)
+	os.WriteFile(master, nil, 0o600)
+	t.Setenv("ALMA_SSH_BIN", bin)
+	t.Setenv("FAKE_SSH_LOG", logf)
+	t.Setenv("FAKE_SSH_MASTER", master)
+	defer func(g time.Duration) { signInGrace = g }(signInGrace)
+	signInGrace = 0
+	var st marks
+	_, _, _, err := execOnHostRaw(host{name: "box", target: "u@h-slow", port: float64(2222), identity: "/key"}, "true", nil, time.Second, &st, sshOptions{independent: true})
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatal(err)
+	}
+	if strings.Contains(err.Error(), "reset the connection") {
+		t.Fatal("independent timeout claims a shared reset")
+	}
+	if _, err := os.Stat(master); err != nil {
+		t.Fatal("file-helper startup timeout killed shared master")
+	}
+	b, readErr := os.ReadFile(logf)
+	if strings.Contains(string(b), "-O ") || !strings.Contains(string(b), "ControlMaster=no -o ControlPath=none -p 2222 -i /key") {
+		t.Fatalf("SSH isolation: log=%q read=%v timeout=%v", b, readErr, err)
+	}
+}

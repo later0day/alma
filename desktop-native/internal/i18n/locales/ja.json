@@ -380,6 +380,7 @@
             "cancelQuote": "引用を外す",
             "notePlaceholder": "この部分への返信…"
         },
+        "responseInterrupted": "応答が中断されました。上の内容は不完全な可能性があります。続けるにはメッセージを送信してください。",
         "workedFor": "作業時間 {{duration}}",
         "backgroundAgentsRunning": "バックグラウンドで {{count}} 個のエージェントが実行中 · 完了後に自動で続行",
         "title": "チャット",
