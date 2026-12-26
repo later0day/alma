@@ -28,6 +28,7 @@ import './ws-proxy-patch';
 import { wrapFetchWithStreamUsageFallback } from './streamUsageOption';
 import { withModelExtraBody, withModelHeaders } from './model-overrides';
 import { wrapFetchWithCacheControlFallback } from './cacheControlFallback';
+import { wrapFetchWithRefusedParams } from './refusedParamsFallback';
 import { titleLanguageHint } from './title-language';
 import { unquoteTitle } from './title-quotes';
 import { wellFormedJsonStringify } from './well-formed-json';
@@ -169,6 +170,7 @@ import {
     withoutExcludedContextImages,
 } from './contextImages';
 import { MobileRelayClient, generateConnectCode, importedRelay } from './mobile-relay-client';
+import { relayKeysForMove } from './mobile-relay-keys';
 import { LanDirectServer, manualTailnetHosts } from './lan-direct-server';
 import { MobileClientPresence, RECENT_WINDOW_MS as MOBILE_PRESENCE_RECENT_WINDOW_MS, isPhoneRequest } from './mobile-client-presence';
 import { MOBILE_DEVICE_HEADER, MobileDeviceRevokedError, MobilePushService, registerMobilePushGoBridge } from './mobile-push';
@@ -214,7 +216,7 @@ import { MobileRelayOAuthFlow, looksLikeRelayToken, renderRelayCallbackPage } fr
 import type { StoredProviderModel, ChatThreadWithMessages, ChatMessage, ReasoningEffort, ChatMessageMetadata } from './database-schema';
 import { shouldSendVoiceSmart, textToSpeech } from './channels/tts-utils';
 import { channelReasoningEffort } from './channels/channel-effort';
-import { memoryPlatformForId } from './channels/memory-platform';
+import { isMemoryGuest, linkedUserIds, memoryPlatformForId, ownerUserIds } from './channels/memory-platform';
 import * as sherpaTts from './tts/sherpa/engine';
 import { testSpeechInput, transcribeCloud, type SpeechProviderSettings } from './speech';
 import { initSpeechStyleClerk } from './speech/style';
@@ -614,7 +616,7 @@ import { NotifyingMap, logPluginGate, pluginsInTurn } from './go-turn-entry';
 import { compareGoHead, type GoPrepareHead, type GoPreparePiece } from './go-prepare';
 import { createAutoWorktreeInGo, useGoWorktree } from './go-worktree';
 import { generateImageInGo, useGoImageGen, type GoImageBranch } from './go-image-gen';
-import { gateSkillTool, searchableBuiltins } from './turn-skill-gate';
+import { autoSkills, gateSkillTool, searchableBuiltins } from './turn-skill-gate';
 import { goSkillAnalysisOn, useGoSkillAnalysis } from './go-skill-analysis';
 import { goMemoryRetrievalOn, retrieveMemoriesInGo, useGoMemoryRetrieval, type MemoryRetrievalProgress } from './go-memory-retrieval';
 import { formatMcpMemories, mcpMemorySearch, mcpMemoryServer, threadProjectFolder } from './mcpMemory';
@@ -733,7 +735,8 @@ import {
     thinkingSignatureOf,
 } from './thinkingBinding';
 import { dropHollowAssistantModelMessages, dropHollowAssistantUIMessages } from './assistant-content';
-import { steeredPrompt } from './steerFold';
+import { liveTailStart, rowsBeforeTail } from './liveTurnTail';
+import { continuationBase, steeredPrompt, type SentStep } from './steerFold';
 import {
     IMAGE_INPUT_REJECTED,
     ImageRejectionMemory,
@@ -781,6 +784,7 @@ import {
     materializeAttachment,
     missingAttachmentNote,
     savedAttachmentNote,
+    sentFileNote,
 } from './services/attachmentFiles';
 import {
     addAttachmentPathNotes,
@@ -1069,7 +1073,6 @@ function unknownBrowserEnvError(env: string | undefined): string | null {
 }
 
 const AUTO_TOOL_SELECTION = '__auto__';
-const AUTO_SKILL_SELECTION = '__auto_skill__';
 
 // Official mobile relay + the community web app that signs users in and mints
 // relay tokens (see relay-server/README.md, "Community-account gate").
@@ -6594,12 +6597,20 @@ export class APIServer {
                 }
                 const e2eEncryption = typeof req.body?.e2eEncryption === 'boolean' ? req.body.e2eEncryption : undefined;
                 const relayToken = typeof req.body?.relayToken === 'string' ? req.body.relayToken.trim() : undefined;
-                await this.mutateMobileRelaySettings(current => ({
+                await this.mutateMobileRelaySettings((current, stored) => ({
                     enabled: true,
                     serverUrl,
                     connectCode: current.connectCode || generateConnectCode(),
                     e2eEncryption: e2eEncryption ?? current.e2eEncryption,
-                    registrationKey: relayToken !== undefined ? relayToken || undefined : current.registrationKey,
+                    ...relayKeysForMove({
+                        from: current.serverUrl,
+                        to: serverUrl,
+                        current: current.registrationKey,
+                        given: relayToken,
+                        stored: stored?.registrationKeys,
+                        defaultUrl: DEFAULT_MOBILE_RELAY_URL,
+                        legacyUrl: LEGACY_MOBILE_RELAY_URL,
+                    }),
                 }));
                 res.json(this.getMobileRelayPublicStatus());
             } catch (error) {
@@ -10650,7 +10661,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     return res.status(403).json({ error: 'forbidden path' });
                 }
                 if (!fs.existsSync(resolved)) return res.status(404).json({ error: 'not found' });
-                res.sendFile(resolved);
+                res.sendFile(resolved, { dotfiles: 'allow' });
             } catch (err: unknown) {
                 res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
             }
@@ -14122,7 +14133,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const openai = createOpenAI({
                     apiKey: provider.apiKey,
                     baseURL: provider.baseURL || undefined,
-                    fetch: withResponsesMessageType(openaiNetworkFetch),
+                    fetch: withResponsesMessageType(wrapFetchWithRefusedParams(modelId, openaiNetworkFetch)),
                 });
                 // Use Responses API for gpt-5* models, Chat Completions API for others
                 if (openaiRequiresResponsesApi) {
@@ -14463,7 +14474,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const openai = createOpenAI({
                         apiKey: provider.apiKey,
                         baseURL: provider.baseURL!,
-                        fetch: withResponsesMessageType(modelFetch),
+                        fetch: withResponsesMessageType(wrapFetchWithRefusedParams(modelId, modelFetch)),
                         headers: customHeadersObj,
                     });
                     model = openai.responses(modelId);
@@ -14501,7 +14512,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         name: provider.name,
                         apiKey: provider.apiKey,
                         baseURL: provider.baseURL!,
-                        fetch: wrapFetchWithStreamUsageFallback(wrapFetchWithCacheControlFallback(customFetch)),
+                        fetch: wrapFetchWithStreamUsageFallback(wrapFetchWithCacheControlFallback(wrapFetchWithRefusedParams(modelId, customFetch))),
                         headers: customHeadersObj,
                         includeUsage: true,
                     });
@@ -14797,6 +14808,21 @@ Write it in the same language as the user's message (or the agent's reply if the
                         if (fileUrl && !fileUrl.startsWith('data:')) {
                             const inlined = await this.inlineLocalFileUrl(fileUrl, part.mediaType);
                             if (inlined) {
+                                // A model turn takes pictures only: a video the
+                                // agent sent goes as its path, not as 60 MB of
+                                // base64 in every request (postmortem 604).
+                                const sent = part.mediaType && !part.mediaType.startsWith('image/') ? decodeDataUrl(inlined)?.data : undefined;
+                                if (sent?.length) {
+                                    const filename = (part as { filename?: string }).filename;
+                                    let saved: string | undefined;
+                                    try {
+                                        saved = await materializeAttachment(this.attachmentsDir, sent, filename, part.mediaType);
+                                    } catch (e) {
+                                        console.error("[processFilePartsToText] Failed to save the assistant's file for tools:", e);
+                                    }
+                                    content.push({ type: 'text', text: sentFileNote(filename, part.mediaType, sent.length, saved) });
+                                    continue;
+                                }
                                 const semi = inlined.indexOf(';');
                                 const inlinedType = semi > 5 ? inlined.slice(5, semi) : part.mediaType;
                                 content.push({ ...part, mediaType: inlinedType, data: inlined } as typeof part);
@@ -17660,11 +17686,13 @@ Write it in the same language as the user's message (or the agent's reply if the
      * created, whose summaries the final summary already merged) is compacted,
      * and the bubble is partially compacted up to the step that made the anchor
      * call. The new indicator records the bubble's id so the context gauge keeps
-     * trusting the bubble's real usage.
+     * trusting the bubble's real usage. A steered turn has several bubbles: the
+     * tail may start in an earlier one (liveTurnTail.ts).
      */
     private persistLiveCompactionAtTurnEnd(
         threadId: string,
         bubbleDbId: string,
+        earlierBubbleIds: string[],
         live: LiveTurnCompaction,
         historyUiIds: string[],
         turnStartedAtMs: number
@@ -17676,13 +17704,14 @@ Write it in the same language as the user's message (or the agent's reply if the
         // after, and the next send must find the indicator — so it is not
         // Go's (server-go/PLAN.md, compaction).
         databaseService.writeTransaction(() =>
-            this.persistLiveCompactionRows(threadId, bubbleDbId, live, historyUiIds, turnStartedAtMs)
+            this.persistLiveCompactionRows(threadId, bubbleDbId, earlierBubbleIds, live, historyUiIds, turnStartedAtMs)
         );
     }
 
     private persistLiveCompactionRows(
         threadId: string,
         bubbleDbId: string,
+        earlierBubbleIds: string[],
         live: LiveTurnCompaction,
         historyUiIds: string[],
         turnStartedAtMs: number
@@ -17692,59 +17721,46 @@ Write it in the same language as the user's message (or the agent's reply if the
             console.warn(`[AutoCompact] Live compaction not persisted: bubble ${bubbleDbId} not found`);
             return;
         }
-        const parts = (bubble.message as UIMessage).parts || [];
-        const stepStarts = parts.map((part, index) => (part.type === 'step-start' ? index : -1)).filter(index => index >= 0);
-        const stepBoundary = live.keepFromStep < stepStarts.length ? stepStarts[live.keepFromStep] : -1;
-        // The tool-call anchor is the FIRST tool call in the kept tail, which is
-        // at or after the tail's first step: a tail that opens with text-only
-        // steps (a long answer cut at the output limit, then auto-continued)
-        // starts earlier than its first tool call. The step index locates that
-        // first step directly. Keep from whichever is earlier — keeping a step
-        // the summary also covers costs a few redundant tokens, dropping a step
-        // the summary never saw loses it for good.
-        let toolAnchorPart = -1;
-        if (live.anchorToolCallId) {
-            const anchorIndex = parts.findIndex(part => (part as { toolCallId?: unknown }).toolCallId === live.anchorToolCallId);
-            if (anchorIndex >= 0) {
-                toolAnchorPart = anchorIndex;
-                while (toolAnchorPart > 0 && parts[toolAnchorPart].type !== 'step-start') toolAnchorPart--;
-            }
-        }
-        let keepFromPart = -1;
-        if (toolAnchorPart >= 0 && stepBoundary >= 0) {
-            keepFromPart = Math.min(toolAnchorPart, stepBoundary);
-            if (toolAnchorPart !== stepBoundary) {
-                console.log(
-                    `[AutoCompact] Live compaction kept tail on bubble ${bubbleDbId} starts at step ${live.keepFromStep} (part ${stepBoundary}); its first tool call ${live.anchorToolCallId} is at part ${toolAnchorPart}; keeping from part ${keepFromPart}`
-                );
-            }
-        } else {
-            keepFromPart = toolAnchorPart >= 0 ? toolAnchorPart : stepBoundary;
-        }
-        if (keepFromPart < 0) {
+        // A bubble steered away from before it had anything to keep has no row.
+        const turnBubbles = [...earlierBubbleIds.filter(id => id !== bubbleDbId), bubbleDbId].flatMap(id => {
+            const row = id === bubbleDbId ? bubble : databaseService.getMessageById(id);
+            return row ? [{ id, parts: (row.message as UIMessage).parts || [] }] : [];
+        });
+        const tail = liveTailStart(turnBubbles, live);
+        if (!tail) {
+            const steps = turnBubbles.reduce((sum, { parts }) => sum + parts.filter(part => part.type === 'step-start').length, 0);
             console.warn(
-                `[AutoCompact] Live compaction not persisted: kept-tail anchor ${live.anchorToolCallId ?? '(none)'} is not in bubble ${bubbleDbId} and step ${live.keepFromStep} is past its ${stepStarts.length} steps`
+                `[AutoCompact] Live compaction not persisted: kept-tail anchor ${live.anchorToolCallId ?? '(none)'} is not in bubble ${bubbleDbId} and step ${live.keepFromStep} is past its ${steps} steps`
             );
             return;
         }
+        const { id: keptDbId, parts } = turnBubbles[tail.bubble];
+        const keepFromPart = tail.part;
+        if (tail.toolCallPart !== undefined) {
+            console.log(
+                `[AutoCompact] Live compaction kept tail on bubble ${keptDbId} starts at step ${live.keepFromStep}; its first tool call ${live.anchorToolCallId} is at part ${tail.toolCallPart}; keeping from part ${keepFromPart}`
+            );
+        }
 
         const thread = databaseService.getThreadById(threadId);
-        const activePath = Array.isArray(thread?.metadata?.activePath) ? new Set(thread!.metadata!.activePath as string[]) : null;
+        const pathIds = Array.isArray(thread?.metadata?.activePath) ? (thread!.metadata!.activePath as string[]) : null;
+        const activePath = pathIds ? new Set(pathIds) : null;
         const historyIdSet = new Set(historyUiIds);
+        const foldedIds = new Set(rowsBeforeTail(pathIds ?? [], turnBubbles[0].id, keptDbId));
         const compactedDbIds: string[] = [];
         for (const row of databaseService.getMessagesByThreadId(threadId)) {
-            if (row.id === bubbleDbId || row.metadata?.isCompacted) continue;
+            if (row.id === keptDbId || row.metadata?.isCompacted) continue;
             if (activePath && !activePath.has(row.id)) continue;
             const uiId = row.id.replace(`${threadId}--`, '');
             const createdMs = Date.parse(row.createdAt || row.timestamp || '');
             const isThisTurnIndicator = row.metadata?.isCompactionIndicator === true && Number.isFinite(createdMs) && createdMs >= turnStartedAtMs;
-            if (!historyIdSet.has(uiId) && !isThisTurnIndicator) continue;
+            if (!historyIdSet.has(uiId) && !isThisTurnIndicator && !foldedIds.has(row.id)) continue;
             databaseService.updateMessageMetadata(row.id, { isCompacted: true });
             compactedDbIds.push(row.id);
         }
         if (keepFromPart > 0) {
-            databaseService.updateMessageMetadata(bubbleDbId, { compactedPartsBefore: keepFromPart });
-            compactedDbIds.push(bubbleDbId);
+            databaseService.updateMessageMetadata(keptDbId, { compactedPartsBefore: keepFromPart });
+            compactedDbIds.push(keptDbId);
         }
         for (const dbId of compactedDbIds) {
             const updated = databaseService.getMessageById(dbId);
@@ -17782,7 +17798,7 @@ Write it in the same language as the user's message (or the agent's reply if the
         );
         this.broadcastThreadSync('message_added', this.enrichMessageForBroadcast(indicatorDbMsg));
         console.log(
-            `[AutoCompact] Persisted live compaction at turn end: ${compactedDbIds.length - (keepFromPart > 0 ? 1 : 0)} rows marked, bubble ${bubbleDbId} keeps parts from ${keepFromPart}/${parts.length}. ` +
+            `[AutoCompact] Persisted live compaction at turn end: ${compactedDbIds.length - (keepFromPart > 0 ? 1 : 0)} rows marked, bubble ${keptDbId} keeps parts from ${keepFromPart}/${parts.length}. ` +
                 `Tokens: ${live.originalTokens} -> ${live.compactedTokens}`
         );
     }
@@ -20506,6 +20522,7 @@ Write it in the same language as the user's message (or the agent's reply if the
         turn.messages.push(...steers);
         if (attempt.messageStorageId) {
             this.settleSteeredBubble(attempt.messageStorageId);
+            (attempt.earlierBubbleIds ??= []).push(attempt.messageStorageId);
             this.pendingMessagePartInjections.delete(attempt.messageStorageId);
         }
         const uiMessageId = databaseService.generateId();
@@ -20585,6 +20602,7 @@ Write it in the same language as the user's message (or the agent's reply if the
         turn.messages.push(...steers);
         if (attempt.messageStorageId) {
             if (fold.settle) this.settleSteeredBubble(attempt.messageStorageId);
+            (attempt.earlierBubbleIds ??= []).push(attempt.messageStorageId);
             this.pendingMessagePartInjections.delete(attempt.messageStorageId);
         }
         attempt.messageStorageId = fold.messageStorageId;
@@ -26470,38 +26488,15 @@ Output ONLY the folder name, nothing else.`,
         }
     }
 
-    // Get memory settings from app settings
-    /**
-     * Resolve all platform:userId aliases for the same person by scanning people profiles.
-     * E.g. if someone.md has telegram_id:12345 and discord_id:67890,
-     * given "telegram:12345" returns ["telegram:12345", "discord:67890"].
-     */
-    private resolveLinkedUserIds(primaryUserId: string): string[] {
+    private telegramOwnerId(): string | number | undefined {
         try {
-            const peopleDir = path.join(os.homedir(), '.config', 'alma', 'people');
-            if (!fs.existsSync(peopleDir)) return [primaryUserId];
-            const files = fs.readdirSync(peopleDir).filter(f => f.endsWith('.md'));
-            for (const file of files) {
-                const content = fs.readFileSync(path.join(peopleDir, file), 'utf-8');
-                // Parse YAML frontmatter
-                const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
-                if (!fmMatch) continue;
-                const fm = fmMatch[1];
-                const telegramMatch = fm.match(/telegram_id:\s*"?(\d+)"?/);
-                const discordMatch = fm.match(/discord_id:\s*"?(\d+)"?/);
-                const ids: string[] = [];
-                if (telegramMatch) ids.push(`telegram:${telegramMatch[1]}`);
-                if (discordMatch) ids.push(`discord:${discordMatch[1]}`);
-                if (ids.includes(primaryUserId) && ids.length > 1) {
-                    return ids;
-                }
-            }
+            return JSON.parse(databaseService.getSettings()?.settingsData ?? '{}')?.telegram?.ownerId;
         } catch {
-            /* ignore */
+            return undefined;
         }
-        return [primaryUserId];
     }
 
+    // Get memory settings from app settings
     private getMemorySettings(): {
         enabled: boolean;
         autoSummarize: boolean;
@@ -26748,7 +26743,7 @@ English only. Match the storage format. No quotes around output.`,
             }
 
             const queryEmbedding = await memoryService.generateEmbedding(searchQuery, embeddingProvider);
-            const linkedIds = userId ? this.resolveLinkedUserIds(userId) : undefined;
+            const linkedIds = userId ? linkedUserIds(userId) : undefined;
             const relevantMemories = await memoryService.searchMemories(queryEmbedding, {
                 limit: memorySettings.maxRetrievedMemories,
                 threshold: memorySettings.similarityThreshold,
@@ -27457,16 +27452,18 @@ Do NOT include any explanation, just output the title directly.${
         // Format: "platform:userId" (e.g. "telegram:12345") to avoid cross-platform ID collisions
         let memoryUserId: string | undefined;
         let memoryPlatform: string | undefined;
+        let memoryChatId = '';
         // Get platform + userId from channel mapping
         try {
             const sqlite = databaseService.getSqlite();
             if (sqlite) {
                 // An attached (/continue) chat follows a desktop thread: its memories stay the app's.
                 const row = sqlite
-                    .prepare('SELECT platform, external_user_id FROM channel_mappings WHERE thread_id = ? AND is_active = 1 AND COALESCE(attached, 0) = 0 LIMIT 1')
-                    .get(threadId) as { platform: string; external_user_id: string } | undefined;
+                    .prepare('SELECT platform, external_user_id, external_chat_id FROM channel_mappings WHERE thread_id = ? AND is_active = 1 AND COALESCE(attached, 0) = 0 LIMIT 1')
+                    .get(threadId) as { platform: string; external_user_id: string; external_chat_id: string } | undefined;
                 if (row) {
                     memoryPlatform = row.platform;
+                    memoryChatId = row.external_chat_id;
                     memoryUserId = `${row.platform}:${row.external_user_id}`;
                 }
             }
@@ -27482,8 +27479,20 @@ Do NOT include any explanation, just output the title directly.${
                 memoryUserId = `${memoryPlatformForId(memoryPlatform, idMatch[1])}:${idMatch[1]}`;
             }
         }
-        const memoryLinkedIds = memoryUserId ? this.resolveLinkedUserIds(memoryUserId) : undefined;
+        const memoryLinkedIds = memoryUserId ? linkedUserIds(memoryUserId) : undefined;
+        // Whether someone else than the owner speaks in these turns: the owner's memories are not theirs to delete.
+        let memoryGuest = false;
         if (memoryUserId) {
+            const said = messages
+                .slice(-4)
+                .filter(m => m.role === 'user')
+                .map(m => this.extractTextFromUIMessage(m));
+            const users = said.flatMap(t => [...t.matchAll(/\[id:(\d+)\]/g)].map(m => `${memoryPlatformForId(memoryPlatform, m[1])}:${m[1]}`));
+            memoryGuest = isMemoryGuest(
+                [memoryUserId, ...users],
+                ownerUserIds(this.telegramOwnerId()),
+                memoryChatId.startsWith('-') || said.some(t => t.startsWith('[From: '))
+            );
             console.log(
                 `[Memory] Using userId namespace: ${memoryUserId}${memoryLinkedIds && memoryLinkedIds.length > 1 ? ` (linked: ${memoryLinkedIds.join(', ')})` : ''}`
             );
@@ -27612,6 +27621,7 @@ Do NOT include any explanation, just output the title directly.${
                         limit: 10,
                         threshold: 0, // Get top candidates regardless of score
                         userIds: memoryLinkedIds,
+                        ownOnly: memoryGuest,
                     });
 
                     if (candidates.length === 0) {
@@ -27748,7 +27758,7 @@ Be precise - only select memories that truly match what the user wants to delete
             }
 
             // Cleanup outdated temporary memories based on conversation context
-            await this.cleanupTemporaryMemories(conversationText, aiModel, embeddingProvider, deletedMemories, memoryLinkedIds);
+            await this.cleanupTemporaryMemories(conversationText, aiModel, embeddingProvider, deletedMemories, memoryLinkedIds, memoryGuest);
         } catch (error) {
             console.error('[Memory] Error summarizing and storing memories:', error);
         }
@@ -27764,7 +27774,8 @@ Be precise - only select memories that truly match what the user wants to delete
         aiModel: LanguageModel,
         embeddingProvider: EmbeddingProvider,
         deletedMemories: Array<{ id: string; content: string }>,
-        memoryLinkedIds?: string[]
+        memoryLinkedIds?: string[],
+        memoryGuest = false
     ): Promise<void> {
         try {
             // Generate embedding for the conversation to find related temporary memories
@@ -27775,6 +27786,7 @@ Be precise - only select memories that truly match what the user wants to delete
                 limit: 20,
                 threshold: 0.3, // Lower threshold to catch potentially related memories
                 userIds: memoryLinkedIds,
+                ownOnly: memoryGuest,
             });
 
             // Filter to only temporary memories
@@ -29120,8 +29132,7 @@ ${memoryList}`;
                 // Use default if parsing fails
             }
         }
-        let useAutoSkillSelection =
-            threadSkillIds === AUTO_SKILL_SELECTION || ((threadSkillIds === undefined || threadSkillIds === null) && defaultSkillSelection === 'auto');
+        let useAutoSkillSelection = autoSkills(threadSkillIds, defaultSkillSelection);
 
         // Disable auto tool/skill analysis for cron threads to prevent token explosion
         if (threadForAnalysis && isCronThread(threadForAnalysis)) {
@@ -29637,7 +29648,7 @@ ${memoryList}`;
         // objects mentioned) stays out of the system prompt, which is in front
         // of the whole history: once blocks of the dynamic context (turnContext.ts).
         const onceContext: string[] = [];
-        // Today's time clues: dynamic context, after the channel's (turn-guide.ts).
+        // Today's time clues (turn-guide.ts): a once block, before the references.
         let turnClues = '';
         const turnGuide = async (framed?: { result?: { prompt: string; clues?: string }; fallback?: string }) => {
             const guide = await buildTurnGuide(guideRequest(), framed);
@@ -29741,7 +29752,11 @@ ${memoryList}`;
         // the on-demand group/channel directories in the dynamic context.
         const channelParts = await buildTurnChannel(opts?.source, goPrompt?.channel);
         systemPrompt += channelParts.system;
-        dynamicContext += channelParts.dynamic + turnClues;
+        dynamicContext += channelParts.dynamic;
+        // Said once, until they change: in the dynamic context every message of
+        // the user carried them again (postmortem 613; Go's ComposeHead).
+        turnClues = turnClues.trim();
+        if (turnClues) onceContext.push(`<time_clues>\n${turnClues}\n</time_clues>`);
 
         // References (双链): compact cards for every @-mentioned object on the
         // active path, plus the project's pinned references (workspace-level
@@ -31509,6 +31524,7 @@ ${memoryList}`;
                 this.persistLiveCompactionAtTurnEnd(
                     threadId,
                     messageStorageId,
+                    attempt.earlierBubbleIds ?? [],
                     liveCompaction,
                     uiMessagesForCompaction.map(m => m.id),
                     turnStartedAtMs
@@ -32648,10 +32664,10 @@ ${memoryList}`;
         let lastPrepareStepCompactionStep = -Infinity;
         let allowOneExtraStepAfterCompaction = false;
         // The messages the most recent step was actually sent with — i.e. the
-        // compacted set when prepareStep compacted mid-turn. Auto-continue must
-        // resume from THIS, not from the full uncompacted history, or a >100-step
+        // compacted set when prepareStep compacted mid-turn. A continuation must
+        // resume from THIS (continuationBase), not from the full uncompacted history, or a >100-step
         // agent loop re-sends every tool result the compaction had just folded.
-        let latestStepInputMessages: ModelMessage[] | undefined;
+        let latestStepInput: SentStep | undefined;
         // The rows a mid-turn compaction can truthfully mark are the ones that
         // existed when the turn began (uiMessagesForCompaction); everything the
         // turn produces lives in ONE in-flight assistant row. A kept tail that
@@ -32760,7 +32776,7 @@ ${memoryList}`;
             // and silently disabled mid-turn compaction for the whole continuation.
             lastPrepareStepCompactionStep = -Infinity;
             allowOneExtraStepAfterCompaction = false;
-            latestStepInputMessages = undefined;
+            latestStepInput = undefined;
             streamCallIndex++;
             turnStepsBeforeThisCall += stepsInPreviousCall;
             stepsInPreviousCall = 0;
@@ -33131,8 +33147,8 @@ ${memoryList}`;
                         );
                     }
                     if (bound.disableThinking) turn.thinkingDisabledForGeneration = true;
-                    latestStepInputMessages = stepResult.messages ?? stepArgs.messages;
-                    turn.lastSentModelMessages = latestStepInputMessages;
+                    latestStepInput = { step: stepArgs.stepNumber, messages: stepResult.messages ?? stepArgs.messages };
+                    turn.lastSentModelMessages = latestStepInput.messages;
                     const nextFastMode = modelServiceTiers?.includes('priority') ? resolveCurrentFastMode() : activeFastMode;
                     const stepModelOverride =
                         nextFastMode !== activeFastMode ? { model: observeRetryModel(withServiceTierOverride(aiModel, modelServiceTiers, nextFastMode)) } : {};
@@ -34034,6 +34050,7 @@ ${memoryList}`;
                         // retarget away from this one. Settle it now, or its
                         // trailing reasoning keeps the "thinking" animation on
                         // forever above the user's interjection.
+                        (attempt.earlierBubbleIds ??= []).push(attempt.messageStorageId);
                         this.settleSteeredBubble(attempt.messageStorageId);
                         // Finalize stream-tracking for the current assistant bubble and
                         // start a new one (mirrors the ACP denial continuation above).
@@ -34052,7 +34069,12 @@ ${memoryList}`;
                             depth: steerActivePath.length,
                             appendToActivePath: true,
                         };
-                        currentModelMessages = steeredPrompt(currentModelMessages, responseMsgs, steerModelMessages, isAcpProvider);
+                        currentModelMessages = steeredPrompt(
+                            currentModelMessages,
+                            continuationBase(currentModelMessages, responseMsgs, latestStepInput, allSteps),
+                            steerModelMessages,
+                            isAcpProvider
+                        );
                         turn.capturedStreamError = null;
                         this.markSteeringRowsState(threadId, steers.map(s => s.id), 'delivered');
                         console.log(`[Steering] folded ${steers.length} steering message(s) into thread ${threadId}; continuing turn`);
@@ -34096,7 +34118,7 @@ ${memoryList}`;
                     try {
                         const responseMessages = await withTimeout(turnResponseMessages(result), USAGE_METRICS_TIMEOUT_MS);
                         if (responseMessages?.messages) {
-                            // Build updated messages: original + response + reminder
+                            // Build updated messages: what the last step was sent + its answer + reminder
                             const reminderMessage: ModelMessage = {
                                 role: 'user',
                                 content: [
@@ -34108,7 +34130,10 @@ ${memoryList}`;
                             };
 
                             // Update currentModelMessages for next iteration
-                            currentModelMessages = [...currentModelMessages, ...responseMessages.messages, reminderMessage];
+                            currentModelMessages = [
+                                ...continuationBase(currentModelMessages, responseMessages.messages, latestStepInput, allSteps),
+                                reminderMessage,
+                            ];
 
                             console.log(
                                 `[AttemptCompletion] Retrying with ${currentModelMessages.length} messages (added ${responseMessages.messages.length} response messages + 1 reminder)`
@@ -34274,13 +34299,8 @@ ${memoryList}`;
                             // Resume from what the last step was actually sent (the
                             // mid-turn-compacted set, when compaction ran) plus that
                             // step's own output — not from the full uncompacted history.
-                            const lastStepResponseMessages = lastStep?.response?.messages;
-                            const continuationBase =
-                                latestStepInputMessages && lastStepResponseMessages
-                                    ? [...latestStepInputMessages, ...lastStepResponseMessages]
-                                    : [...currentModelMessages, ...responseMessages.messages];
                             currentModelMessages = [
-                                ...continuationBase,
+                                ...continuationBase(currentModelMessages, responseMessages.messages, latestStepInput, allSteps),
                                 { role: 'user', content: [{ type: 'text', text: `<system-reminder>${nudge}</system-reminder>` }] },
                             ];
                             turn.capturedStreamError = null;
@@ -43815,11 +43835,15 @@ ${result.logs}
     }
 
     private async mutateMobileRelaySettings(
-        mutate: (current: { enabled: boolean; serverUrl: string; connectCode: string; registrationKey?: string; e2eEncryption: boolean }) => {
+        mutate: (
+            current: { enabled: boolean; serverUrl: string; connectCode: string; registrationKey?: string; e2eEncryption: boolean },
+            stored: { registrationKeys?: unknown } | undefined
+        ) => {
             enabled: boolean;
             serverUrl: string;
             connectCode: string;
             registrationKey?: string;
+            registrationKeys?: Record<string, string>;
             e2eEncryption?: boolean;
             retiredCodes?: RetiredRelayCode[];
         }
@@ -43828,7 +43852,7 @@ ${result.logs}
         try {
             const settingsRow = databaseService.getSettings();
             const settings = settingsRow?.settingsData ? JSON.parse(settingsRow.settingsData) : {};
-            const next = mutate(this.readMobileRelaySettings());
+            const next = mutate(this.readMobileRelaySettings(), settings.mobileRelay);
             settings.mobileRelay = { ...settings.mobileRelay, ...next };
             const saved = databaseService.saveSettings(JSON.stringify(settings));
             this.broadcastSettingsSync('settings_updated', JSON.parse(saved.settingsData));
@@ -44254,7 +44278,9 @@ ${result.logs}
     private teamRelayConfig(cfg: TeamHostSettings): { serverUrl: string; registrationKey?: string; shouldRun: boolean } {
         const relay = this.readMobileRelaySettings();
         const serverUrl = relay.serverUrl || DEFAULT_MOBILE_RELAY_URL;
-        const shouldRun = cfg.enabled && cfg.relay && !!cfg.relayCode && !!relay.registrationKey && this.teamCore?.isHosting === true;
+        // relay.alma.now wants the Alma account; a self-hosted relay may be open, and answers for itself.
+        const ready = !!relay.registrationKey || serverUrl !== DEFAULT_MOBILE_RELAY_URL;
+        const shouldRun = cfg.enabled && cfg.relay && !!cfg.relayCode && ready && this.teamCore?.isHosting === true;
         return { serverUrl, registrationKey: relay.registrationKey, shouldRun };
     }
 
@@ -44411,7 +44437,7 @@ ${result.logs}
         const status = this.goTeam ? this.goTeam.relayStatus() : (this.teamRelay?.getStatus() ?? { state: 'stopped' as const, lastError: null });
         return {
             enabled: cfg.relay,
-            signedIn: !!registrationKey,
+            signedIn: !!registrationKey || serverUrl !== DEFAULT_MOBILE_RELAY_URL,
             accountEmail: this.getMobileRelayPublicStatus().accountEmail,
             url: (this.teamRelay || goRunning) && status.state === 'connected' ? `${serverUrl}/c/${cfg.relayCode}` : null,
             state: status.state,

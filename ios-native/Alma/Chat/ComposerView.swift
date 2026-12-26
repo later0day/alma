@@ -93,6 +93,7 @@ struct ComposerView: View {
     /// This hold began on the mic at the field's end: its words join the
     /// typed text instead of sending.
     @State private var holdByMic = false
+    @State private var holdByFieldMic = false
     /// A word under the field after a hold that sent nothing.
     @State private var holdNote: String?
     @State private var holdNoteTask: Task<Void, Never>?
@@ -178,6 +179,14 @@ struct ComposerView: View {
         if hold != nil { return holdByMic }
         return holdAvailable && !text.isEmpty
     }
+    /// The empty field's own mic, at its end: one tap dictates, with no word
+    /// typed first (Discord: watsonldac). Held, it talks and sends as the
+    /// field does. With words typed there is Send to miss, and `micShown`
+    /// takes over above the composer.
+    private var fieldMicShown: Bool {
+        if hold != nil { return holdByFieldMic }
+        return model.editing == nil && !tapDictating && text.isEmpty
+    }
     private var currentModel: ModelInfo? { app.models.first { $0.id == (model.thread?.model ?? app.selectedModel) } }
     private var hasVision: Bool { currentModel?.vision ?? true }
 
@@ -243,11 +252,8 @@ struct ComposerView: View {
             .layoutValue(key: ComposerBarLayout.Leading.self, value: true)
             .layoutValue(key: ComposerBarLayout.Yields.self, value: true)
         }
-        let shared = ModelPickerView.sharedNames(app.models)
-        let named = currentModel.map { ModelPickerView.rowText($0, shared: shared) }
-        // Under the name only what tells it from another of that name.
-        let twin = named.map { n in app.models.lazy.filter { ModelPickerView.rowText($0, shared: shared).title == n.title }.prefix(2).count > 1 } ?? false
-        ComposerModelButton(modelID: modelID, title: named?.title ?? String(localized: "Model"), detail: twin ? named?.detail : nil) {
+        let named = currentModel.flatMap { app.modelName($0.id) }
+        ComposerModelButton(modelID: modelID, title: named?.title ?? String(localized: "Model"), detail: named?.detail) {
             showModelPicker = true
         }
         .layoutValue(key: ComposerBarLayout.Leading.self, value: true)
@@ -311,6 +317,7 @@ struct ComposerView: View {
     private var trailingAccessoryWidth: CGFloat {
         (optimizeShown ? Self.micWidth : 0)
             + (optimizeUndoShown ? Self.micWidth : 0)
+            + (fieldMicShown ? Self.micWidth : 0)
     }
 
     /// The mic once there is text (Discord: Been), drawn by the chat beside
@@ -322,6 +329,26 @@ struct ComposerView: View {
                            onMove: aimHold,
                            onRelease: micReleased,
                            onInterrupted: interruptHold)
+    }
+
+    private var fieldMicButton: some View {
+        Image(systemName: "mic")
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(Theme.Personal.ink.opacity(0.55))
+            .frame(width: Self.micWidth, height: 36)
+            .opacity(hold == nil ? 1 : 0)
+            .overlay {
+                HoldToTalkZone(onTap: startTapDictation,
+                               onHoldBegan: { beginHold(byZone: true, byFieldMic: true) },
+                               onMove: aimHold,
+                               onRelease: micReleased,
+                               onInterrupted: interruptHold)
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Dictate")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { startTapDictation() }
+            .accessibilityIdentifier("composerFieldMic")
     }
 
     private var fieldOptimizeUndoButton: some View {
@@ -385,10 +412,11 @@ struct ComposerView: View {
 
     @ViewBuilder
     private var fieldTrailingAccessories: some View {
-        if optimizeShown || optimizeUndoShown {
+        if optimizeShown || optimizeUndoShown || fieldMicShown {
             HStack(spacing: 0) {
                 if optimizeUndoShown { fieldOptimizeUndoButton }
                 if optimizeShown { fieldOptimizeButton }
+                if fieldMicShown { fieldMicButton }
             }
             .padding(.trailing, pieces ? 6 : 0)
         }
@@ -505,7 +533,7 @@ struct ComposerView: View {
                     pieces: { ComposerMarks.chatPieces($0, tokens: tokens, skills: Set((skills ?? []).map(\.name))) },
                     onPastePayloads: handlePastedImages
                 )
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { wordsOrigin.rect = $0 }
+                    .sendFlightOrigin(wordsOrigin)
                     .padding(.leading, pieces ? 14 : card ? 12 : 4)
                     .padding(.trailing, (pieces ? 10 : 0) + trailingAccessoryWidth)
                     .padding(.vertical, 7)
@@ -539,7 +567,6 @@ struct ComposerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: pieces ? Self.pieceSize : nil)
-        .overlay(alignment: .bottomTrailing) { fieldTrailingAccessories }
         .overlay {
             if holdZone {
                 HoldToTalkZone(onTap: { requestFocus() },
@@ -549,6 +576,8 @@ struct ComposerView: View {
                                onInterrupted: interruptHold)
             }
         }
+        // Over the hold zone, or a tap on the empty field's mic only focused.
+        .overlay(alignment: .bottomTrailing) { fieldTrailingAccessories }
         .background {
             HistorySwipe(enabled: hold == nil && !tapDictating && model.editing == nil, onSwipe: recallHistory)
         }
@@ -816,7 +845,7 @@ struct ComposerView: View {
         .background { if #unavailable(iOS 26) { Rectangle().fill(Theme.Personal.page).ignoresSafeArea() } }
         .onDrop(of: [.image, .fileURL, .item], isTargeted: $dropTargeted, perform: accept)
         .cut()
-        .sheet(isPresented: $showModelPicker) {
+        .apartSheet(isPresented: $showModelPicker, size: .half) {
             ModelPickerView(threadId: model.thread?.id, threadModel: model.thread?.model, threadEffort: model.thread?.reasoningEffort, threadSpeed: model.thread?.speed)
         }
         .photosPicker(isPresented: $showPhotos, selection: $pickerItems, maxSelectionCount: 4, matching: .any(of: [.images, .videos]))
@@ -1274,10 +1303,17 @@ struct ComposerView: View {
         TextComposition.endComposition()
         justSent = SentEcho(text: text.trimmingCharacters(in: .whitespacesAndNewlines), at: Date())
         ComposerHistory.alma.add(text, box: model.threadId)
+        // Whether the keyboard goes away with this message (below).
+        let dismisses = ComposerPrefs.dismissesKeyboard(keep: keepKeyboardAfterSend, byKey: byKey, hardwareKeyboard: GCKeyboard.coalesced != nil,
+                                                        system: ProcessInfo.processInfo.operatingSystemVersion)
         // The words leave the field and fly to their bubble, in the frame
         // the field clears (SendFlight).
         if !wasEditing, voice == nil, files.isEmpty, reply?.cite == nil, Self.flies(t) {
-            model.flight.start(text: t, from: wordsOrigin.rect)
+            // Alma's own conversation keeps the new message at the foot of
+            // the page, which falls with the keyboard; others take it to
+            // the top.
+            model.flight.start(text: t, from: wordsOrigin,
+                               falls: personalChat && dismisses && KeyboardPresence.shared.visible)
         }
         let sentText = text
         promptOptimizer.cancel(clearUndo: true)
@@ -1324,8 +1360,7 @@ struct ComposerView: View {
         // the keyboard away safely: the same UIKit resign, outside any
         // SwiftUI update. So it is that, a beat later, once the send has
         // laid out; `focused` follows from UIKit's end of editing.
-        if ComposerPrefs.dismissesKeyboard(keep: keepKeyboardAfterSend, byKey: byKey, hardwareKeyboard: GCKeyboard.coalesced != nil,
-                                           system: ProcessInfo.processInfo.operatingSystemVersion) {
+        if dismisses {
             holdFocusUntil = .distantPast
             DispatchQueue.main.asyncAfter(deadline: .now() + ComposerPrefs.dismissDelay) {
                 // A Return or a tap since may have asked to keep typing.
@@ -1359,13 +1394,14 @@ struct ComposerView: View {
         Task { await dictation.start() }
     }
 
-    private func beginHold(byZone: Bool, byMic: Bool = false) {
+    private func beginHold(byZone: Bool, byMic: Bool = false, byFieldMic: Bool = false) {
         // Words still settling or being polished keep the panel: a second
         // press must not start over and drop them.
         guard hold == nil else { return }
         Haptics.impact(.medium)
         holdByZone = byZone
         holdByMic = byMic
+        holdByFieldMic = byFieldMic
         // As in WeChat, the keyboard goes away for the recording.
         dismissFocus()
         holdNoteTask?.cancel()
@@ -1391,7 +1427,7 @@ struct ComposerView: View {
         if aim.onButton { Haptics.impact(.rigid) } else { Haptics.selection() }
     }
 
-    /// The field mic let go: a tap dictates into the field; a hold ends as usual.
+    /// A mic let go: a tap dictates into the field; a hold ends as usual.
     private func micReleased(_ outcome: HoldToTalk.Outcome) {
         if outcome == .tap { startTapDictation() } else { endHold(outcome) }
     }

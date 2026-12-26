@@ -105,6 +105,15 @@ internal object ChatListMath {
     fun bottomIndex(messageCount: Int, hasFooter: Boolean): Int =
         messageCount + if (hasFooter) 1 else 0
 
+    /** Room between two rows of the list. A messenger bubble carries its own
+     *  room above it (4dp inside a run, 16dp between), so there it adds none. */
+    fun rowGap(imChat: Boolean): Dp = if (imChat) 0.dp else Theme.Spacing.messageGap
+
+    /** What the cards under the last message (a send that failed, the browser
+     *  guide) add above themselves: they carry no room of their own, and in a
+     *  messenger chat the failed send's card sat right against the bubble. */
+    fun footerGap(imChat: Boolean): Dp = Theme.Spacing.messageGap - rowGap(imChat)
+
     fun pinIndex(
         messageCount: Int,
         hasFooter: Boolean,
@@ -130,6 +139,12 @@ internal object ChatListMath {
         val area = if (readingArea > 0f) min(viewport.takeIf { !imeVisible && it > 0f } ?: readingArea, readingArea) else viewport
         return max(0f, area - exchangeHeight - chromeAllowance)
     }
+
+    /** Whether a send's scroll still waits for the room under its message
+     *  to be sized, [frames] in. A message that leaves no room never gets
+     *  any, so the wait is short. */
+    fun awaitsHold(toBubble: Boolean, holdHeight: Float, frames: Int): Boolean =
+        toBubble && holdHeight <= 0f && frames < 4
 }
 
 /**
@@ -609,6 +624,12 @@ fun ChatView(
         if (memo.pinJob?.isActive == true) { memo.pinAgain = true; return }
         memo.pinAgain = false
         memo.pinJob = scope.launch {
+            // Just sent: the room under the message is sized a frame or two
+            // after the row lays out. Aimed before that, the list ran for its
+            // end, the room grew under way, and the message shot past the top
+            // and out of sight, stopped there, then came back.
+            var frames = 0
+            while (animated && ChatListMath.awaitsHold(holdTail && pinToBubble, memo.holdHeight, frames++)) withFrameNanos { }
             while (true) {
                 val index = pinIndex()
                 if (animated) listState.animateScrollToItem(index) else listState.scrollToItem(index)
@@ -1108,9 +1129,7 @@ fun ChatView(
                     .arrivesFromEnd(),
                 state = listState,
                 contentPadding = remember(topPad, bottomPad) { me.yetone.alma.agents.InsetPadding(0.dp, topPad + 8.dp) { bottomPad() + 8.dp } },
-                // A messenger bubble carries its own room above it (4dp
-                // inside a run, 16dp between), so the list adds none.
-                verticalArrangement = Arrangement.spacedBy(if (imChat) 0.dp else Theme.Spacing.messageGap),
+                verticalArrangement = Arrangement.spacedBy(ChatListMath.rowGap(imChat)),
             ) {
                 // The page's first frame is its bars; the rows come with the slide.
                 if (!arrival.begun) return@LazyColumn
@@ -1164,7 +1183,9 @@ fun ChatView(
                 if (hasFooter) {
                     item(FOOTER_KEY) {
                         Column(
-                            Modifier.fillMaxWidth().then(if (liveStepCloses) Modifier.closesUp(Theme.Spacing.messageGap) else Modifier),
+                            Modifier.fillMaxWidth()
+                                .then(if (liveStepCloses) Modifier.closesUp(Theme.Spacing.messageGap) else Modifier)
+                                .padding(top = ChatListMath.footerGap(imChat)),
                             verticalArrangement = Arrangement.spacedBy(Theme.Spacing.messageGap),
                         ) {
                             // A pat with no message after it yet.
@@ -1451,9 +1472,11 @@ fun ChatView(
             // over the composer too, which they leave from.
             me.yetone.alma.design.SendFlightLayer(
                 model.flight,
-                me.yetone.alma.design.SendFlightBubble(15.dp, 10.dp, 20.dp, Theme.Personal.glassLight),
-            ) { words ->
-                MentionBody(listOf(MessageText.Segment.Text(words)), IosFont.message, Theme.Personal.ink)
+                // A bot chat's bubbles are its own (BotIMChat).
+                if (imChat) imFlight else me.yetone.alma.design.SendFlightBubble(15.dp, 10.dp, 20.dp, Theme.Personal.glassLight),
+            ) { words, lineHeight ->
+                if (imChat) IMFlyingWords(words, lineHeight)
+                else MentionBody(listOf(MessageText.Segment.Text(words)), IosFont.message, Theme.Personal.ink)
             }
 
             if (header != null) {

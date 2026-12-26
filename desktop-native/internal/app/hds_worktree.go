@@ -370,6 +370,10 @@ type hdsCreating struct {
 	// workspace's first) instead of a new tab.
 	launch *hdsLaunch
 	pane   string
+	// account: the login it starts on, "" the default (hds_accounts.go).
+	account         string
+	accountRestored bool
+	accountPop      cmpHover
 }
 
 // hdsWtLine is a step in the creating log; shown once it has played its
@@ -445,7 +449,8 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 		cr.draft.sending = true
 	}
 	lazy, prompt, typed, atts := cr.lazy, cr.pending, cr.pendingTyped, cr.pendingAtts
-	launch, pane, permMode := cr.launch.Args(), cr.pane, cr.resolvePermMode()
+	pane, permMode := cr.pane, cr.resolvePermMode()
+	opt := herdr.StartOptions{PermMode: permMode, Account: cr.accountID(), Launch: cr.launch.Args()}
 	onStep := func(st herdr.WorktreeStep) {
 		a.update(func() {
 			if cr.busy && cr.attempt == attempt && len(cr.log) < 16 {
@@ -465,9 +470,9 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 		if lazy {
 			ctx, cancel := context.WithTimeout(a.ctx, 3*time.Minute)
 			if pane != "" {
-				id, err = cr.store.StartPromptWithPermSteps(ctx, pane, cr.agent, prompt, permMode, onStep, launch...)
+				id, err = cr.store.StartPromptOn(ctx, pane, cr.agent, prompt, opt, onStep)
 			} else {
-				id, err = cr.store.NewAgentTabPromptWithPermSteps(ctx, cr.ws, cr.cwd, cr.agent, worktree, prompt, permMode, onStep, launch...)
+				id, err = cr.store.NewAgentTabPromptOn(ctx, cr.ws, cr.cwd, cr.agent, worktree, prompt, opt, onStep)
 			}
 			cancel()
 		} else {
@@ -718,9 +723,7 @@ func (a *App) hdsLazyPage(c *ui.Context, p *theme.Palette, sel hdsSel, cr *hdsCr
 					ui.Scroll(c.Key("hdc-scroll")).TrackScroll(sc).Absolute().Left(0).Top(0).Right(0).Bottom(0).Children(func() {
 						ui.Column(c.Key("hdc-rows")).FillWidth().Gap(18).Padding(19.5, rowsR, 19.5, rowsL).LineHeight(1.4).Children(func() {
 							hdcRise(c, "pending-msg", 10, 320*time.Millisecond, true, func() {
-								ui.Column(c.Key("dim")).FillWidth().Opacity(.6).Children(func() {
-									a.hdcUserBubble(c, p, ps, &cr.pendingItem)
-								})
+								a.hdcUserBubble(c, p, ps, &cr.pendingItem)
 							})
 							hdcRise(c, "wt-progress", 8, 280*time.Millisecond, true, func() {
 								a.hdsLazyCard(c, p, cr, pane)
@@ -1101,6 +1104,7 @@ func (a *App) hdsLazyComposer(c *ui.Context, p *theme.Palette, sel hdsSel, cr *h
 					l := a.hdsLaunchOf(cr, ps.sel.Backend)
 					a.hdsLaunchPickers(c, p, l, cr.busy)
 					a.hdsLazyPermChip(c, p, cr, l)
+					a.hdsAccountChip(c, p, cr)
 				}
 				ui.Box(c.Key("spacer")).Grow(1)
 				a.hdcPromptOptAction(c, p, ps.key, d)

@@ -105,10 +105,31 @@ final class AppModel {
     /// re-pair never keeps a spinner or an empty list from the old link.
     private(set) var connectionGeneration = 0
 
-    private(set) var settings = AppSettings(nil)
-    private(set) var models: [ModelInfo] = []
+    private(set) var settings = AppSettings(nil) {
+        didSet { if settings.folding != folding { folding = settings.folding } }
+    }
+    /// `settings.folding`, written only when it changes: every row of a chat
+    /// reads it, and the settings are read anew all the time
+    /// (postmortem/331, 371).
+    private(set) var folding = ActivityFolding()
+    private(set) var models: [ModelInfo] = [] {
+        didSet { modelNames = nil }
+    }
+    /// What the composer's model button says for each model, worked out once
+    /// per list: the button is drawn again with every letter typed, and each
+    /// time the whole list was read for its name (postmortem/605).
+    @ObservationIgnored private var modelNames: [String: ModelPickerView.ButtonName]?
     private(set) var threads: [ChatThread] = []
     private(set) var generatingIds: Set<String> = []
+
+    func modelName(_ id: String) -> ModelPickerView.ButtonName? {
+        // Asked first, so whoever draws the name hears of a new list.
+        let models = models
+        if let modelNames { return modelNames[id] }
+        let names = ModelPickerView.buttonNames(models)
+        modelNames = names
+        return names[id]
+    }
     /// Chats compacting right now, open here or not; see
     /// `CompactionHeal.note(_:_:in:)`. No view reads it.
     @ObservationIgnored private var compactingIds: Set<String> = []
@@ -169,6 +190,9 @@ final class AppModel {
     /// tunnel, a LAN pairing has no road to a locked phone. Nil until the
     /// Mac has been asked.
     private(set) var pushCapable: Bool?
+    /// Why a push can't travel when it isn't Remote Access being off:
+    /// "relay" is a self-hosted relay without push keys.
+    private(set) var pushBlocked: String?
     /// The computer's own Alma update, as its updater reports it (nil
     /// until asked, or from an Alma that doesn't say).
     private(set) var desktopUpdate: DesktopUpdate?
@@ -209,7 +233,7 @@ final class AppModel {
     /// A thread a tapped notification wants opened; the list consumes it.
     var requestedThreadId: String?
     /// Bumped when a chat's New Replies dots go back to the list, which
-    /// then scrolls to New Replies (ThreadsView.repliesAnchor).
+    /// then scrolls to the first chat that waits or has a new reply.
     var revealRepliesTick = 0
     /// What a shortcut (Siri, the Action Button) asked for; ThreadsView
     /// opens the page and hands the composer its part (AlmaIntents.swift).
@@ -436,6 +460,7 @@ final class AppModel {
     /// Everything that belongs to the Mac being left.
     private func resetMacState() {
         pushCapable = nil
+        pushBlocked = nil
         desktopUpdate = nil
         desktopRestarting = nil
         desktopUpdatePoll?.cancel()
@@ -533,6 +558,18 @@ final class AppModel {
                 self.handleApproval(e)
             }
         }
+        // Whose chats the bots' and rooms' are, as last time: with the list
+        // below, not after the Mac has answered.
+        let known = threadCache
+        bots.cache = known
+        let knownBots = known.map { known in
+            let mac = pairing.id
+            return Task { [weak self] in
+                let copy = await Task.detached(priority: .userInitiated) { known.bots() }.value
+                guard let self, self.pairing?.id == mac else { return }
+                self.bots.restore(copy)
+            }
+        }
         // The list as it was last time, until the Mac's own answer. Read
         // off the main thread: a Mac with a couple of thousand chats keeps a
         // list of megabytes, and parsing it here held the first frames of
@@ -547,6 +584,7 @@ final class AppModel {
             api.startFrom(Task.detached(priority: .userInitiated) { await copy.value?.listing })
             Task { [weak self] in
                 let cached = await copy.value
+                await knownBots?.value
                 guard let self, let cached, self.pairing?.id == mac, !self.threadsLoaded, self.threads.isEmpty else { return }
                 self.threads = Self.listed(cached.threads)
                 if self.workspaces.isEmpty { self.workspaces = cached.workspaces }
@@ -883,7 +921,7 @@ final class AppModel {
             status = .online
             bootstrapRetryDelay = 2
             learnMacName(api)
-            bots.scheduleRefresh(api)
+            bots.scheduleRefresh(api, restart: true)
             Task { await self.refreshDesktopUpdate() }
             // This Mac is reachable: tell it where to push, and ask the
             // reader once, now that there is something worth hearing about.
@@ -1226,13 +1264,14 @@ final class AppModel {
 
     func refreshActiveLeads() async {
         guard let api else { return }
-        guard let summaries = try? await LeadAPI(backend: api.backend).all() else { return }
+        guard let answer = try? await LeadAPI(backend: api.backend).all() else { return }
         guard self.api === api else { return }
         var ids: Set<String> = []
         var workingAlma: Set<String> = []
         var workingHerdr: Set<String> = []
-        var kids: Set<String> = []
-        for l in summaries {
+        // The ones a lead has put away or handed over are on no lead's list.
+        var kids = Set(answer.childThreads)
+        for l in answer.leads {
             for cid in l.childThreadIds { kids.insert(cid) }
             let active = l.active || l.working > 0 || l.needsYou > 0
             if l.ref.hasPrefix("alma:") {
@@ -1338,7 +1377,10 @@ final class AppModel {
     private var macShowLeadChildrenInUnreadKey: String? { pairing.map { "threads.macShowLeadChildrenInUnread.\($0.id)" } }
 
     private func adoptSettings(_ s: AppSettings) {
-        settings = s
+        foldingSaved = s.folding
+        var shown = s
+        shown.folding = foldingShown
+        settings = shown
         settingsFresh = true
         if let key = macProjectOrderKey { UserDefaults.standard.set(s.projectOrder, forKey: key) }
         if let key = macProjectThreadSortKey { UserDefaults.standard.set(s.projectThreadSort.rawValue, forKey: key) }
@@ -1473,6 +1515,34 @@ final class AppModel {
     }
     @ObservationIgnored private var backgroundModelEdits = 0
     @ObservationIgnored private var backgroundModelSave: Task<Void, Never>?
+
+    /// Settings → Tool calls and Fold thinking (Chat/ActivityFolding.swift),
+    /// sent one after another. False: the computer didn't take it, and the
+    /// row is back to what the computer last said.
+    func setFolding(_ change: ActivityFolding.Change) async -> Bool {
+        let id = UUID(), before = foldingSave, api = api
+        foldingPending.append((id, change, api))
+        settings.folding = foldingShown
+        let save = Task {
+            await before?.value
+            let updated = self.api === api ? try? await api?.setFolding(change) : nil
+            foldingPending.removeAll { $0.id == id }
+            // Another computer's settings may be on screen by now.
+            if self.api === api {
+                if let updated { adoptSettings(updated) } else { settings.folding = foldingShown }
+            }
+            return updated != nil
+        }
+        foldingSave = save
+        return await save.value
+    }
+    /// What the computer last said, and the changes on their way to it.
+    @ObservationIgnored private var foldingSaved = ActivityFolding()
+    @ObservationIgnored private var foldingPending: [(id: UUID, change: ActivityFolding.Change, api: AlmaAPI?)] = []
+    @ObservationIgnored private var foldingSave: Task<Bool, Never>?
+    private var foldingShown: ActivityFolding {
+        foldingPending.reduce(into: foldingSaved) { if $1.api === api { $0.apply($1.change) } }
+    }
 
     private func saveUISwitch(_ key: String, _ on: Bool) {
         settingsFresh = true
@@ -2193,6 +2263,7 @@ final class AppModel {
                 guard let self, !Task.isCancelled else { return }
                 if r.isOK {
                     self.pushCapable = r.json?["pushCapable"]?.bool ?? false
+                    self.pushBlocked = r.json?["pushBlocked"]?.string
                     Log.app.info("push device registered (\(environment), capable=\(self.pushCapable == true))")
                 } else {
                     Log.app.error("push device registration rejected: HTTP \(r.status)")
@@ -2461,7 +2532,7 @@ final class AppModel {
             personalRuns.changed(api: api)
             // Cards too.
             boards.changed(boardId: nil, api: api)
-            bots.scheduleRefresh(api)
+            bots.scheduleRefresh(api, restart: true)
             refreshContextUsage()
         case "sync_disconnected":
             Log.app.info("sync_disconnected")
@@ -2810,8 +2881,13 @@ extension AppModel {
         unseenReplies = unseen
     }
 
+    func devSeedApprovals(_ threadIds: [String]) {
+        pendingApprovals = threadIds.compactMap { PendingApproval(["requestId": .string("dev-\($0)"), "threadId": .string($0), "title": "Run a command"]) }
+    }
+
     func devSeedSettings(_ json: JSONValue) {
         settings = AppSettings(json)
+        foldingSaved = settings.folding
     }
 
     func devSeedPending(approvals: [PendingApproval] = [], questions: [PendingQuestion] = []) {

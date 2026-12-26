@@ -841,7 +841,7 @@ struct ChatView: View {
         .cut()
         .leadLinks(lead, context: leadContext, allowsLeadMode: true, sheetShown: $leadShown)
         .leadHandOff(context: leadContext, isPresented: $handOffShown)
-        .sheet(isPresented: $scheduleShown) {
+        .apartSheet(isPresented: $scheduleShown, size: .half) {
             ScheduledSendSheet(current: model.thread?.scheduledSend, schedule: { text, at in
                 await app.setScheduledSend(model.threadId, text: text, at: at)
             }, cancel: {
@@ -908,10 +908,15 @@ struct ChatView: View {
         .overlay { ChristmasSnow(model: model) }
         // A send's words fly from the composer to their bubble, over both.
         .overlay {
-            SendFlightLayer(flight: model.flight, bubble: SendFlightBubble(inset: CGSize(width: 15, height: 10), radius: 20, fill: Theme.Personal.glassLight)) { words in
-                MentionWords(segments: [.text(words)])
-                    .font(.message)
-                    .foregroundStyle(Theme.Personal.ink)
+            SendFlightLayer(flight: model.flight, bubble: botIM.map(BotIMRow.flight) ?? SendFlightBubble(inset: CGSize(width: 15, height: 10), radius: 20, fill: Theme.Personal.glassLight)) { words in
+                if botIM != nil {
+                    // A bot chat's bubbles are its own (BotIMStream).
+                    BotIMRow.flying(words)
+                } else {
+                    MentionWords(segments: [.text(words)])
+                        .font(.message)
+                        .foregroundStyle(Theme.Personal.ink)
+                }
             }
             .ignoresSafeArea()
         }
@@ -1034,9 +1039,9 @@ struct ChatView: View {
             }
         }
         .cut()
-        .sheet(isPresented: $showModelPicker) { ModelPickerView(threadId: model.thread?.id, threadModel: model.thread?.model, threadEffort: model.thread?.reasoningEffort, threadSpeed: model.thread?.speed) }
+        .apartSheet(isPresented: $showModelPicker, size: .half) { ModelPickerView(threadId: model.thread?.id, threadModel: model.thread?.model, threadEffort: model.thread?.reasoningEffort, threadSpeed: model.thread?.speed) }
         .renameThreadSheet($rename)
-        .sheet(isPresented: $showSubagents) { SubagentListSheet(threadId: model.threadId).environment(model) }
+        .apartSheet(isPresented: $showSubagents, size: .half) { SubagentListSheet(threadId: model.threadId).environment(model) }
         .pageSheet(isPresented: $showWorkspace, onDismiss: { workspaceTab = DevFlags.workspaceTab }) {
             WorkspaceSheet(ws: model.workspace, tab: $workspaceTab, onImageEdit: applyWorkspaceImageEdit)
         }
