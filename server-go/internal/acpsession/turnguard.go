@@ -34,8 +34,10 @@ type TurnHooks struct {
 
 type inflightPrompt struct {
 	sessionID      string
+	ctx            context.Context
 	cancel         func(sessionID string)
 	settled        bool
+	cancelled      bool
 	steerCancelled bool
 	// replied is closed at the agent's reply; nil when the turn waits for
 	// the agent.
@@ -115,6 +117,14 @@ func (g *TurnGuard) HasInflight() bool {
 	return g.inflight != nil && !g.inflight.settled
 }
 
+// cancelledInflight cannot be reused by a new turn while its old prompt drains.
+func (g *TurnGuard) cancelledInflight() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	in := g.inflight
+	return in != nil && !in.settled && (in.cancelled || (in.ctx != nil && in.ctx.Err() != nil))
+}
+
 func safe(f func()) {
 	if f == nil {
 		return
@@ -133,6 +143,7 @@ func (g *TurnGuard) Cancel() bool {
 		g.mu.Unlock()
 		return false
 	}
+	in.cancelled = true
 	g.mu.Unlock()
 	if in.sessionID != "" && in.cancel != nil {
 		if hooks.Log != nil {
@@ -156,6 +167,7 @@ func (g *TurnGuard) Cancel() bool {
 	}
 	return true
 }
+
 // SoftCancel sends session/cancel once for the prompt in flight without
 // firing OnCancel or arming OnCancelIgnored. Used when a mid-turn steering
 // message arrives so cooperative ACP agents interrupt their long run and fold
@@ -183,7 +195,7 @@ func (g *TurnGuard) SoftCancel() bool {
 // after it settled cancels nothing. prompt should itself return once the
 // agent ends the turn, whatever ctx does.
 func (g *TurnGuard) Prompt(ctx context.Context, sessionID string, cancel func(sessionID string), prompt func() (any, error)) (any, error) {
-	entry := &inflightPrompt{sessionID: sessionID, cancel: cancel}
+	entry := &inflightPrompt{sessionID: sessionID, ctx: ctx, cancel: cancel}
 	g.mu.Lock()
 	hooks := g.hooks
 	g.mu.Unlock()
