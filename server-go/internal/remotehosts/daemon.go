@@ -5,16 +5,19 @@ package remotehosts
 // Go keeps its own daemon process per host, next to Node's: the same
 // alma-remote-daemon.mjs (embedded here, pinned to electron/remote by
 // TestDaemonSourceMatchesNode, so both upload one file under one version),
-// the same ssh flags and ControlMaster, the same newline-delimited JSON-RPC
+// independent SSH connections, the same newline-delimited JSON-RPC
 // over ssh stdio. The status transitions daemonManager reports
 // (reportHostStatus) are replayed on Node's remoteHostService (Report).
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -103,6 +106,7 @@ type daemonProc struct {
 	tail    string // stderrTail
 	ready   chan struct{}
 	readyOK bool
+	retired error
 
 	closed   chan struct{}
 	exitCode int
@@ -160,7 +164,48 @@ func (ds *Daemons) Call(ctx context.Context, hostID, method string, params map[s
 	if err != nil {
 		return nil, err
 	}
-	return d.call(ctx, p, method, params, timeout)
+	if method == "tree" {
+		copy := make(map[string]any, len(params)+1)
+		for k, v := range params {
+			copy[k] = v
+		}
+		copy["compression"] = "gzip"
+		params = copy
+	}
+	raw, err := d.call(ctx, p, method, params, timeout)
+	if err == nil && method == "tree" {
+		return decodeDaemonTree(raw)
+	}
+	return raw, err
+}
+
+// A previous helper may ignore compression and return the original array.
+// Bound expansion even when the remote host sends a corrupt/oversized payload.
+func decodeDaemonTree(raw json.RawMessage) (json.RawMessage, error) {
+	var envelope struct {
+		Encoding string `json:"encoding"`
+		B64      string `json:"b64"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || envelope.Encoding != "gzip" {
+		return raw, nil
+	}
+	z, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(envelope.B64)))
+	if err != nil {
+		return nil, fmt.Errorf("Invalid compressed remote file tree: %w", err)
+	}
+	defer z.Close()
+	const max = 32 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(z, max+1))
+	if err != nil {
+		return nil, fmt.Errorf("Invalid compressed remote file tree: %w", err)
+	}
+	if len(data) > max {
+		return nil, errors.New("Remote file tree exceeds response size limit")
+	}
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(data) {
+		return nil, errors.New("Invalid remote file tree")
+	}
+	return data, nil
 }
 
 // Exec is execOnHost(hostId, script, {timeoutMs}), with the raw output bytes.
@@ -170,7 +215,7 @@ func (ds *Daemons) Exec(hostID, script string, timeout time.Duration) (stdout, s
 		return nil, nil, 0, err
 	}
 	var st marks
-	stdout, stderr, code, err = execOnHostRaw(*h, script, nil, timeout, &st)
+	stdout, stderr, code, err = execOnHostRaw(*h, script, nil, timeout, &st, sshOptions{independent: true})
 	ds.report(hostID, st)
 	return stdout, stderr, code, err
 }
@@ -250,14 +295,36 @@ func (d *daemon) ensureStarted() (*daemonProc, error) {
 	return p, nil
 }
 
-func (d *daemon) dropProc(p *daemonProc) {
+func (d *daemon) dropProc(p *daemonProc, reason ...error) {
 	d.mu.Lock()
 	if d.proc == p {
 		d.proc = nil
 	}
 	d.mu.Unlock()
+	if p != nil {
+		err := errors.New("Remote file helper restarted; retry the file operation.")
+		if len(reason) > 0 {
+			err = reason[0]
+		}
+		p.rejectPending(err)
+	}
 	if p != nil && p.cmd.Process != nil {
 		p.cmd.Process.Kill()
+	}
+}
+
+// Retire requests before a replacement starts. Late readers/timers of the old
+// process must never close the new helper or leave its peers waiting.
+func (p *daemonProc) rejectPending(err error) {
+	p.pmu.Lock()
+	if p.retired == nil {
+		p.retired = err
+	}
+	pend := p.pending
+	p.pending = map[int]chan daemonReply{}
+	p.pmu.Unlock()
+	for _, ch := range pend {
+		ch <- daemonReply{err: err}
 	}
 }
 
@@ -283,9 +350,6 @@ func (d *daemon) start() error {
 	p := d.proc
 	d.mu.Unlock()
 	d.dropProc(p)
-	if h, herr := d.ds.host(d.id); herr == nil {
-		resetControlMaster(*h)
-	}
 	log.Printf("[Remote] Daemon start failed (%v) — retrying with a fresh SSH connection", err)
 	return d.startOnce()
 }
@@ -299,7 +363,7 @@ func (d *daemon) provision() bool {
 	log.Printf("[Remote] %q has no Node.js or Bun — installing a private Node into ~/.cache/alma/node", h.name)
 	var st marks
 	defer func() { d.ds.report(d.id, st) }()
-	_, _, code, err := execOnHostRaw(*h, provisionRuntime, nil, 10*time.Minute, &st)
+	_, _, code, err := execOnHostRaw(*h, provisionRuntime, nil, 10*time.Minute, &st, sshOptions{independent: true})
 	if err != nil {
 		log.Printf("[Remote] Could not install Node on %q: %v", h.name, err)
 		return false
@@ -315,14 +379,14 @@ func (d *daemon) ensureUploaded(h host) error {
 	var st marks
 	defer func() { d.ds.report(d.id, st) }()
 	path := remoteDaemonPath()
-	out, _, _, err := execOnHostRaw(h, "[ -f "+path+" ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__", nil, 20*time.Second, &st)
+	out, _, _, err := execOnHostRaw(h, "[ -f "+path+" ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__", nil, 20*time.Second, &st, sshOptions{independent: true})
 	if err != nil {
 		return err
 	}
 	if strings.Contains(jsonx.DecodeUTF8(out), "__ALMA_PRESENT__") {
 		return nil
 	}
-	_, errb, code, err := execOnHostRaw(h, `mkdir -p "$HOME"/.cache/alma && cat > `+path+`.tmp && mv `+path+`.tmp `+path, daemonSource, 30*time.Second, &st)
+	_, errb, code, err := execOnHostRaw(h, `mkdir -p "$HOME"/.cache/alma && cat > `+path+`.tmp && mv `+path+`.tmp `+path, daemonSource, 30*time.Second, &st, sshOptions{independent: true})
 	if err != nil {
 		return err
 	}
@@ -349,7 +413,7 @@ func (d *daemon) startOnce() error {
 		return err
 	}
 	runScript := findRuntime + `; [ -n "$RUNTIME" ] || { echo ` + noRuntimeMarker + ` >&2; exit 95; }; exec "$RUNTIME" ` + remoteDaemonPath() + ` --stdio`
-	cmd := exec.Command(sshBin(), append(buildSshArgs(*h), h.target, "sh -lc "+shq(runScript))...)
+	cmd := exec.Command(sshBin(), append(buildSshArgs(*h, sshOptions{independent: true}), h.target, "sh -lc "+shq(runScript))...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -417,9 +481,8 @@ func (d *daemon) startOnce() error {
 		}
 		d.mu.Unlock()
 		p.pmu.Lock()
-		pend := p.pending
-		p.pending = map[int]chan daemonReply{}
 		tail := p.tail
+		pendingCount := len(p.pending)
 		p.pmu.Unlock()
 		close(p.closed)
 		var reason string
@@ -433,14 +496,12 @@ func (d *daemon) startOnce() error {
 		}
 		// A superseded process (killed before a retry replaced it) reports
 		// nothing; a drop with calls in flight is a real disconnect.
-		if current && len(pend) > 0 {
+		if current && pendingCount > 0 {
 			var st marks
 			st.fail(reason)
 			d.ds.report(d.id, st)
 		}
-		for _, ch := range pend {
-			ch <- daemonReply{err: errors.New(reason)}
-		}
+		p.rejectPending(errors.New(reason))
 	}()
 
 	// Wait for the ready event (or an early exit).
@@ -532,6 +593,11 @@ func (d *daemon) call(ctx context.Context, p *daemonProc, method string, params 
 	}
 	ch := make(chan daemonReply, 1)
 	p.pmu.Lock()
+	if p.retired != nil {
+		err := p.retired
+		p.pmu.Unlock()
+		return nil, err
+	}
 	id := p.nextID
 	p.nextID++
 	p.pending[id] = ch
@@ -563,11 +629,9 @@ func (d *daemon) call(ctx context.Context, p *daemonProc, method string, params 
 		return r.result, r.err
 	case <-timer.C:
 		forget()
-		d.dropProc(p)
-		if h, err := d.ds.host(d.id); err == nil {
-			go resetControlMaster(*h)
-		}
-		return nil, fmt.Errorf("Remote file operation timed out (%s) — the SSH connection may have dropped.", method)
+		err := fmt.Errorf("Remote file operation timed out (%s). The file helper will restart on the next file operation; chat connections were left open.", method)
+		d.dropProc(p, err)
+		return nil, err
 	case <-ctx.Done():
 		forget()
 		return nil, ctx.Err()

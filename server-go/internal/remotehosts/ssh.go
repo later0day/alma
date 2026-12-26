@@ -76,10 +76,16 @@ func portArg(v any) (string, bool) {
 func sshMux() bool { return runtime.GOOS != "windows" }
 
 // buildSshArgs is buildSshArgs(host) for a non-tty run.
-func buildSshArgs(h host) []string {
+type sshOptions struct{ independent bool }
+
+func buildSshArgs(h host, opts ...sshOptions) []string {
 	args := []string{"-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes"}
 	if sshMux() {
-		args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPath="+filepath.Join(controlSocketDir(), "%C"), "-o", "ControlPersist="+strconv.Itoa(controlPersistSeconds))
+		if len(opts) > 0 && opts[0].independent {
+			args = append(args, "-o", "ControlMaster=no", "-o", "ControlPath=none")
+		} else {
+			args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPath="+filepath.Join(controlSocketDir(), "%C"), "-o", "ControlPersist="+strconv.Itoa(controlPersistSeconds))
+		}
 	}
 	if p, ok := portArg(h.port); ok {
 		args = append(args, "-p", p)
@@ -222,19 +228,20 @@ func execOnHost(h host, script string, timeout time.Duration, st *marks) (execRe
 
 // execOnHostRaw is execOnHost with opts.stdin (nil: none) and the raw
 // stdout/stderr bytes.
-func execOnHostRaw(h host, script string, stdin []byte, timeout time.Duration, st *marks) (stdout, stderr []byte, code int, err error) {
-	return runOnHost(h, "sh -c "+shq(script), stdin, timeout, st)
+func execOnHostRaw(h host, script string, stdin []byte, timeout time.Duration, st *marks, opts ...sshOptions) (stdout, stderr []byte, code int, err error) {
+	return runOnHost(h, "sh -c "+shq(script), stdin, timeout, st, opts...)
 }
 
 // runOnHost is runOnHost(): remote, as the host's own shell reads it. A run
 // with no signed-in connection to share gets signInGrace more.
-func runOnHost(h host, remote string, stdin []byte, timeout time.Duration, st *marks) (stdout, stderr []byte, code int, err error) {
-	signingIn := !masterUp(h)
+func runOnHost(h host, remote string, stdin []byte, timeout time.Duration, st *marks, opts ...sshOptions) (stdout, stderr []byte, code int, err error) {
+	independent := len(opts) > 0 && opts[0].independent
+	signingIn := independent || !masterUp(h)
 	budget := timeout
 	if signingIn {
 		budget += signInGrace
 	}
-	args := append(buildSshArgs(h), h.target, remote)
+	args := append(buildSshArgs(h, opts...), h.target, remote)
 	cmd := exec.Command(sshBin(), args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -253,7 +260,7 @@ func runOnHost(h host, remote string, stdin []byte, timeout time.Duration, st *m
 	select {
 	case <-time.After(budget):
 		phase := ""
-		if sshMux() {
+		if sshMux() && !independent {
 			phase = "command"
 			if signingIn && !masterUp(h) {
 				phase = "sign-in"
@@ -262,7 +269,9 @@ func runOnHost(h host, remote string, stdin []byte, timeout time.Duration, st *m
 		cmd.Process.Kill()
 		mark, msg := sshTimeout(h, secs, phase)
 		st.fail(mark)
-		go resetControlMaster(h)
+		if !independent {
+			go resetControlMaster(h)
+		}
 		return nil, nil, 0, errors.New(msg)
 	case <-done:
 	}

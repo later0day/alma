@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import readline from 'node:readline';
+import { gunzipSync } from 'node:zlib';
 import daemonSource from './alma-remote-daemon.mjs?raw';
 import { buildSshArgs, sshBin, getRemoteHost, classifySshError, execOnHost, reportHostStatus, resetControlMaster } from './remoteHostService';
 import { shq } from './sshConfig';
@@ -23,6 +24,8 @@ export interface DaemonError extends Error {
 }
 
 interface PendingCall {
+    child: ChildProcessWithoutNullStreams;
+    method: string;
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
     timer: NodeJS.Timeout;
@@ -46,19 +49,19 @@ class RemoteDaemon {
         const id = this.nextId++;
         return new Promise<T>((resolve, reject) => {
             const timer = setTimeout(() => {
-                this.pending.delete(id);
-                // A timed-out call means the channel is gone (the daemon replies
-                // in milliseconds when alive). Kill the zombie child so the next
-                // call restarts the daemon, and reset the ControlMaster so that
-                // restart doesn't re-attach to the same dead master — without
-                // this, every retry rides the corpse and the session can never
-                // heal itself.
-                this.child?.kill('SIGKILL');
-                this.child = null;
-                void resetControlMaster(this.hostId);
-                reject(new Error(`Remote file operation timed out (${method}) — the SSH connection may have dropped.`));
+                if (this.pending.get(id)?.child !== child) return;
+                // A slow tree is not evidence that the host's shared SSH
+                // connection is dead. Retire only this helper, including every
+                // pending timer, before a replacement can start.
+                this.retire(
+                    child,
+                    new Error(
+                        `Remote file operation timed out (${method}). The file helper will restart on the next file operation; chat connections were left open.`
+                    )
+                );
             }, timeoutMs);
-            this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
+            this.pending.set(id, { child, method, resolve: resolve as (v: unknown) => void, reject, timer });
+            if (method === 'tree') params = { ...params, compression: 'gzip' };
             child.stdin.write(`${JSON.stringify({ id, method, params })}\n`, err => {
                 if (err) {
                     const pending = this.pending.get(id);
@@ -72,8 +75,19 @@ class RemoteDaemon {
         });
     }
 
+    private retire(child: ChildProcessWithoutNullStreams, error: Error): void {
+        if (this.child === child) this.child = null;
+        for (const [id, pending] of this.pending) {
+            if (pending.child !== child) continue;
+            this.pending.delete(id);
+            clearTimeout(pending.timer);
+            pending.reject(error);
+        }
+        child.kill('SIGKILL');
+    }
+
     private async ensureStarted(): Promise<void> {
-        if (this.child && this.child.exitCode === null) return;
+        if (this.child && this.child.exitCode === null && !this.child.killed) return;
         if (!this.starting) {
             this.starting = this.start().finally(() => {
                 this.starting = null;
@@ -86,22 +100,18 @@ class RemoteDaemon {
         try {
             await this.startOnce();
         } catch (error) {
-            // A missing runtime is a host-configuration problem — retrying with a
-            // fresh connection cannot change it. Everything else (timeouts, drops,
-            // exec failures) is most often a wedged ControlMaster: reset it and
-            // give the whole sequence one fresh-handshake retry.
+            // Each helper owns an independent connection. Retry its startup
+            // without resetting a shared master that may carry live chats.
             // A host with no runtime gets a private Node in ~/.cache/alma
             // (PROVISION_RUNTIME) and one more start; when that cannot be done
             // the no-runtime message stands.
             if (error instanceof Error && error.message.includes('no Node.js or Bun runtime')) {
                 if (!(await this.provisionRuntime())) throw error;
-                this.child = null;
+                if (this.child) this.retire(this.child, error);
                 await this.startOnce();
                 return;
             }
-            this.child?.kill('SIGKILL');
-            this.child = null;
-            await resetControlMaster(this.hostId);
+            if (this.child) this.retire(this.child, error instanceof Error ? error : new Error(String(error)));
             console.log(`[Remote] Daemon start failed (${error instanceof Error ? error.message : error}) — retrying with a fresh SSH connection`);
             await this.startOnce();
         }
@@ -111,7 +121,7 @@ class RemoteDaemon {
         await this.ensureUploaded();
         const host = getRemoteHost(this.hostId);
         const runScript = `${FIND_RUNTIME}; [ -n "$RUNTIME" ] || { echo __ALMA_NO_RUNTIME__ >&2; exit 95; }; exec "$RUNTIME" ${REMOTE_DAEMON_PATH} --stdio`;
-        const child = spawn(sshBin(), [...buildSshArgs(host), host.sshTarget, `sh -lc ${shq(runScript)}`], {
+        const child = spawn(sshBin(), [...buildSshArgs(host, { independent: true }), host.sshTarget, `sh -lc ${shq(runScript)}`], {
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
         });
@@ -119,11 +129,13 @@ class RemoteDaemon {
         this.stderrTail = '';
 
         child.stderr.on('data', chunk => {
-            this.stderrTail = (this.stderrTail + chunk.toString()).slice(-2000);
+            if (this.child === child) this.stderrTail = (this.stderrTail + chunk.toString()).slice(-2000);
         });
 
         const rl = readline.createInterface({ input: child.stdout, terminal: false });
-        rl.on('line', line => this.handleLine(line));
+        rl.on('line', line => {
+            if (this.child === child) this.handleLine(line);
+        });
 
         child.on('close', () => {
             // A superseded child (killed before a retry installed its
@@ -137,12 +149,7 @@ class RemoteDaemon {
             if (this.pending.size > 0) {
                 reportHostStatus(this.hostId, 'error', reason);
             }
-            for (const pending of this.pending.values()) {
-                clearTimeout(pending.timer);
-                pending.reject(new Error(reason));
-            }
-            this.pending.clear();
-            this.child = null;
+            this.retire(child, new Error(reason));
         });
 
         // Wait for the ready event (or early exit) before declaring the daemon up.
@@ -164,8 +171,9 @@ class RemoteDaemon {
             };
             const timer = setTimeout(() => {
                 cleanup();
-                child.kill('SIGKILL');
-                reject(new Error(`Timed out starting the remote helper on "${host.name}".`));
+                const error = new Error(`Timed out starting the remote helper on "${host.name}".`);
+                this.retire(child, error);
+                reject(error);
             }, 30_000);
             const cleanup = () => {
                 clearTimeout(timer);
@@ -206,7 +214,17 @@ class RemoteDaemon {
             error.code = msg.error.code;
             pending.reject(error);
         } else {
-            pending.resolve(msg.result);
+            try {
+                let result = msg.result;
+                if (pending.method === 'tree' && result && typeof result === 'object' && 'encoding' in result && result.encoding === 'gzip') {
+                    if (!('b64' in result) || typeof result.b64 !== 'string') throw new Error('Invalid compressed remote file tree');
+                    result = JSON.parse(gunzipSync(Buffer.from(result.b64, 'base64'), { maxOutputLength: 32 * 1024 * 1024 }).toString('utf8'));
+                    if (!Array.isArray(result)) throw new Error('Invalid remote file tree');
+                }
+                pending.resolve(result);
+            } catch (error) {
+                pending.reject(error instanceof Error ? error : new Error(String(error)));
+            }
         }
     }
 
@@ -214,7 +232,7 @@ class RemoteDaemon {
         const host = getRemoteHost(this.hostId);
         console.log(`[Remote] "${host.name}" has no Node.js or Bun — installing a private Node into ~/.cache/alma/node`);
         try {
-            const result = await execOnHost(this.hostId, PROVISION_RUNTIME, { timeoutMs: 600_000 });
+            const result = await execOnHost(this.hostId, PROVISION_RUNTIME, { timeoutMs: 600_000, independent: true });
             if (result.exitCode === 0) return true;
             console.log(`[Remote] Could not install Node on "${host.name}" (exit ${result.exitCode})`);
         } catch (error) {
@@ -224,7 +242,10 @@ class RemoteDaemon {
     }
 
     private async ensureUploaded(): Promise<void> {
-        const check = await execOnHost(this.hostId, `[ -f ${REMOTE_DAEMON_PATH} ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__`, { timeoutMs: 20_000 });
+        const check = await execOnHost(this.hostId, `[ -f ${REMOTE_DAEMON_PATH} ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__`, {
+            timeoutMs: 20_000,
+            independent: true,
+        });
         if (check.stdout.includes('__ALMA_PRESENT__')) return;
         const upload = await execOnHost(
             this.hostId,
@@ -232,6 +253,7 @@ class RemoteDaemon {
             {
                 stdin: daemonSource,
                 timeoutMs: 30_000,
+                independent: true,
             }
         );
         if (upload.exitCode !== 0) {
@@ -240,8 +262,7 @@ class RemoteDaemon {
     }
 
     dispose(): void {
-        this.child?.kill('SIGTERM');
-        this.child = null;
+        if (this.child) this.retire(this.child, new Error('Remote file helper disconnected.'));
         // Disconnect in settings is the user's "unplug and replug" — make it
         // actually drop the multiplexed connection, not just our daemon.
         void resetControlMaster(this.hostId);
