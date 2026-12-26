@@ -1967,9 +1967,10 @@ func (c *Client) TurnCompact(ctx context.Context, req TurnCompactRequest) (*Turn
 // {superseded:true}) at once (both phases, no isGenerating write, no
 // broadcast); Node releases the turn when the superseding turn registers.
 type TurnToolContextCloseRequest struct {
-	TurnID string `json:"turnId"`
-	Reason string `json:"reason"`
-	Settle bool   `json:"settle,omitempty"`
+	TurnID     string          `json:"turnId"`
+	Reason     string          `json:"reason"`
+	Settle     bool            `json:"settle,omitempty"`
+	StopOrigin json.RawMessage `json:"stopOrigin,omitempty"`
 }
 
 // TurnToolContextCloseResponse: Stopped false = the turn is not live any more

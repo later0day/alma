@@ -45,13 +45,14 @@ type genFramer interface {
 
 // genAbortFrame is Go's gen frame to Node (F2).
 type genAbortFrame struct {
-	Type   string `json:"type"`
-	Op     string `json:"op"`
-	Action string `json:"action"`
-	ReqID  string `json:"reqId,omitempty"`
-	TurnID string `json:"turnId"`
-	Gid    uint64 `json:"gid,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Type       string          `json:"type"`
+	Op         string          `json:"op"`
+	Action     string          `json:"action"`
+	ReqID      string          `json:"reqId,omitempty"`
+	TurnID     string          `json:"turnId"`
+	Gid        uint64          `json:"gid,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	StopOrigin json.RawMessage `json:"stopOrigin,omitempty"`
 }
 
 // genAborted is Node's answer to an abort frame.
@@ -101,7 +102,7 @@ func (s *Service) closeTurn(ctx context.Context, threadID string, req nodebridge
 		delete(s.aborts, id)
 		s.abortMu.Unlock()
 	}()
-	if err := s.Channel.SendUpstream(ctx, jsonx.Marshal(genAbortFrame{Type: "__alma_go", Op: "gen", Action: "abort", ReqID: id, TurnID: req.TurnID, Gid: gid, Reason: req.Reason})); err != nil {
+	if err := s.Channel.SendUpstream(ctx, jsonx.Marshal(genAbortFrame{Type: "__alma_go", Op: "gen", Action: "abort", ReqID: id, TurnID: req.TurnID, Gid: gid, Reason: req.Reason, StopOrigin: req.StopOrigin})); err != nil {
 		return nil, err
 	}
 	select {

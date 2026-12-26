@@ -136,6 +136,7 @@ type clientFrame struct {
 		ReplaceMessageID       json.RawMessage `json:"replaceMessageId"`
 		Regenerate             json.RawMessage `json:"regenerate"`
 		Source                 json.RawMessage `json:"source"`
+		StopOrigin             json.RawMessage `json:"stopOrigin"`
 	} `json:"data"`
 }
 
@@ -212,7 +213,7 @@ func (s *Service) intercept(st *clientState, id string, msg []byte, cl claimRef)
 			go s.stopPrep(tid)
 			return true
 		}
-		st.q = append(st.q, queued{msg: msg, claim: cl})
+		st.q = append(st.q, s.queueControl(st, msg, cl))
 		st.qmu.Unlock()
 		return true
 	}
@@ -226,7 +227,7 @@ func (s *Service) intercept(st *clientState, id string, msg []byte, cl claimRef)
 		return false
 	}
 	st.busy = true
-	st.q = append(st.q, queued{msg: msg, claim: cl})
+	st.q = append(st.q, s.queueControl(st, msg, cl))
 	st.qmu.Unlock()
 	go s.drain(st, id)
 	return true
@@ -296,6 +297,9 @@ func (s *Service) serve(st *clientState, id string, q queued) serveResult {
 		}
 		return notServed
 	}
+	if kind == "stop" && s.staleStop(q, f) {
+		return served
+	}
 	turnID, ok := s.ctl.Gen.GoTurn(f.Data.ThreadID)
 	if !ok {
 		if kind == "steer" && s.awakeSend(q.msg, q.claim) {
@@ -313,10 +317,10 @@ func (s *Service) serve(st *clientState, id string, q queued) serveResult {
 	var done bool
 	switch kind {
 	case "stop":
-		done = s.serveStop(st, f.Data.ThreadID, turnID)
+		done = s.serveStop(st, f.Data.ThreadID, turnID, f.Data.StopOrigin)
 	case "cronstop":
 		if s.cronStopTurn(f.Data.ThreadID, f.Data.ExpectedCronGeneration) == turnID {
-			done = s.serveStop(st, f.Data.ThreadID, turnID)
+			done = s.serveStop(st, f.Data.ThreadID, turnID, f.Data.StopOrigin)
 		}
 	case "steer":
 		done = s.serveSteer(f, turnID)
@@ -327,6 +331,9 @@ func (s *Service) serve(st *clientState, id string, q queued) serveResult {
 	}
 	if done {
 		return served
+	}
+	if kind == "stop" && s.staleStop(q, f) {
+		return served // the old turn ended while StopGate / close waited
 	}
 	return notServed
 }
@@ -367,7 +374,13 @@ func (s *Service) serveSupersede(st *clientState, id string, q queued, threadID,
 	return true
 }
 
-func (s *Service) serveStop(st *clientState, threadID, turnID string) bool {
+func (s *Service) serveStop(st *clientState, threadID, turnID string, origin json.RawMessage) bool {
+	trace := readStopTrace(origin)
+	fields := map[string]any{"threadId": stopToken(threadID), "turnId": stopToken(turnID), "origin": trace}
+	if at, err := time.Parse(time.RFC3339Nano, trace.ReceivedAt); err == nil {
+		fields["queueWaitMs"] = time.Since(at).Milliseconds()
+	}
+	stopLog("serving", fields)
 	if s.ctl.Runner.StopGate(turnID) == stopGateWaited {
 		return false // it finished in its finalize window: Node's stop resets
 	}
@@ -381,7 +394,7 @@ func (s *Service) serveStop(st *clientState, threadID, turnID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
 	pendingSteers := s.ctl.Gen.Steers(threadID)
-	res, err := s.closeTurn(ctx, threadID, nodebridge.TurnToolContextCloseRequest{TurnID: turnID, Reason: "stop"})
+	res, err := s.closeTurn(ctx, threadID, nodebridge.TurnToolContextCloseRequest{TurnID: turnID, Reason: "stop", StopOrigin: origin})
 	if err != nil || !res.Stopped {
 		release()
 		if err != nil {
@@ -501,8 +514,9 @@ type claimRef struct {
 
 // queued is a client frame waiting behind a control served in Go.
 type queued struct {
-	msg   []byte
-	claim claimRef
+	msg        []byte
+	claim      claimRef
+	stopTarget *stopTarget
 	// dup: a repeat of a send already taken (senddedupe.go). It keeps its
 	// place in the queue but is never served in Go: Node drops it.
 	dup bool

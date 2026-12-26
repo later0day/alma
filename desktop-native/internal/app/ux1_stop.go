@@ -50,6 +50,10 @@ func (a *App) ux1PointerGuard(threadID string) bool {
 }
 
 func (a *App) ux1Stop(threadID string) {
+	a.ux1StopFrom(threadID, "native-stop")
+}
+
+func (a *App) ux1StopFrom(threadID, source string) {
 	if threadID == "" || a.ux1Stopping(threadID) {
 		return
 	}
@@ -57,7 +61,7 @@ func (a *App) ux1Stop(threadID string) {
 		a.ux1Stops = map[string]*ux1StopState{}
 	}
 	a.ux1Stops[threadID] = &ux1StopState{at: ux1Now()}
-	a.stop(threadID)
+	a.stopWithSource(threadID, source)
 	time.AfterFunc(ux1StopPatience, func() { a.update(func() {}) })
 }
 
@@ -93,6 +97,6 @@ func (a *App) ux1EscStop() bool {
 	if id == "" || !a.generating[id] || a.hdsOn() {
 		return false
 	}
-	a.ux1Stop(id)
+	a.ux1StopFrom(id, "escape-shortcut")
 	return true
 }

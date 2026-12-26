@@ -1013,7 +1013,7 @@ func (r *qwPaRunner) resultArea(c *ui.Context, p *theme.Palette) {
 			ui.Row(c).Gap(3.25).AlignItems(ui.Center).Children(func() {
 				if r.busy {
 					if qwPaSmallGhost(c.Key("stop"), p, qwPaCircleStop, T("common.stop", "Stop")).Clicked() && r.threadID != "" {
-						r.child.stop(r.threadID)
+						r.child.stopWithSource(r.threadID, "prompt-app-button")
 					}
 					return
 				}

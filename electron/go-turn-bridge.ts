@@ -85,6 +85,7 @@ import { runInLlmSession } from './llm-session';
 import { withBashCallEnv } from './tools/bashCallEnv';
 import { promoteForegroundTasks } from './tools/foregroundTaskPromotion';
 import { getTask } from './tools/taskManager';
+import { logStopOrigin, readStopOrigin } from './stop-origin';
 
 /** What the bridge needs from APIServer (server.ts implements it with closures over its private methods). */
 export interface GoTurnHost {
@@ -3341,7 +3342,7 @@ export class GoTurnBridge {
             console.warn(`[GoTurn] turn ${turnId}: Go's ${reason} names generation ${body.gid}, the turn runs ${generationId(bt.turn.abortController)} — not aborted`);
             return { stopped: false };
         }
-        const res = await this.toolContextCloseRoute({ turnId, reason });
+        const res = await this.toolContextCloseRoute({ turnId, reason, stopOrigin: body.stopOrigin });
         const answer = isRecord(res.body) ? res.body : { stopped: false };
         if (answer.stopped === true) console.log(`[GoTurn] turn ${turnId}: generation ${String(body.gid ?? '?')} aborted from Go's frame (${reason})`);
         return answer;
@@ -3361,6 +3362,7 @@ export class GoTurnBridge {
         if (!bt || bt.aborted || !this.host.ownsThread(bt.turn) || !this.host.closeToolContext) {
             return { status: 200, body: { stopped: false } };
         }
+        logStopOrigin('cancel-turn', { threadId: bt.turn.threadId, turnId: bt.id, origin: readStopOrigin(body.stopOrigin, 'go-bridge-stop'), reason: 'stop' });
         // Held before the abort: onTurnAborted must not release the turn yet.
         bt.stopHeld = setTimeout(() => {
             console.warn(`[GoTurn] turn ${bt.id} (thread ${bt.turn.threadId}): Go's stop never settled — settling here`);

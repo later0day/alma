@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -699,7 +701,9 @@ func (s *Service) failureNoticeInThread(t *task, job any, runID, reason string) 
 	text := fmt.Sprintf("⚠️ Scheduled task \"%s\" failed: %s", toStr(get(job, "name")), reason)
 	var o *jsonx.Object
 	var err error
-	t.await(func() { o, err = s.node(false, "post", "threadId", tid, "text", text, "meta", meta, "replyTo", undefined) })
+	t.await(func() {
+		o, err = s.node(false, "post", "threadId", tid, "text", text, "meta", meta, "replyTo", undefined)
+	})
 	switch {
 	case err != nil:
 		s.annotateRun(get(job, "id"), runID, "[Failure Notice Failed] "+err.Error())
@@ -752,6 +756,15 @@ func (s *Service) stopOwnedGeneration(info *activeGen) {
 	}
 	d := jsonx.NewObject()
 	d.Set("threadId", info.threadID)
+	_, file, line, _ := runtime.Caller(1)
+	origin := jsonx.NewObject()
+	origin.Set("requestId", fmt.Sprintf("go-cron-%d", time.Now().UnixNano()))
+	origin.Set("source", "cron-stop")
+	origin.Set("client", "go-cron")
+	origin.Set("caller", fmt.Sprintf("%s:%d", filepath.Base(file), line))
+	origin.Set("requestedAt", time.Now().UTC().Format(time.RFC3339Nano))
+	d.Set("stopOrigin", origin)
+	log.Printf("[stop-origin] %s", jsonx.Marshal(map[string]any{"backend": "go-cron", "stage": "sent", "threadId": info.threadID, "origin": origin}))
 	// A recovery turn carries no cron ids; the thread is the run's own
 	// hidden one, so the stop is not scoped.
 	if !info.recovering {

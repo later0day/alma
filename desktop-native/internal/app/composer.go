@@ -432,7 +432,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 					if !qc && !expanded { // Quick Chat's Esc closes the window (qw_qc.go), an opened composer's the composer
 						tip += " (Esc)"
 					}
-					a.cmpSubmitButton(c, p, "streaming", false, i18n.T("chat.stopGeneration", "Stop generation"), func() { a.ux1Stop(key) }, tip)
+					a.cmpSubmitButton(c, p, "streaming", false, i18n.T("chat.stopGeneration", "Stop generation"), func() { a.ux1StopFrom(key, "composer-button") }, tip)
 				}
 				if a.cmpCanSubmit(key, text) {
 					label, tip := i18n.T("chat.queueMessage", "Queue message"), i18n.T("chat.queueMessageHint", "Queue message")

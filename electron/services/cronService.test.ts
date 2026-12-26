@@ -822,7 +822,10 @@ describe('one-shot cron lifecycle', () => {
         expect(run.error).toMatch(/^Backend restarted before completion was verified( \[Failure Notice Sent\])?$/);
         expect(run.completedAt).not.toBeNull();
         // The recovery turn carries no cron ids: the stop names only the run's own thread.
-        expect(JSON.parse(mocks.send.mock.calls[0][0])).toEqual({ type: 'stop_generation', data: { threadId: side } });
+        expect(JSON.parse(mocks.send.mock.calls[0][0])).toEqual({
+            type: 'stop_generation',
+            data: { threadId: side, stopOrigin: expect.objectContaining({ requestId: expect.any(String), source: 'cron-stop' }) },
+        });
         restarted.stop();
     });
     it('includes cancellation ownership when an active reminder is explicitly deleted', async () => {
@@ -832,6 +835,7 @@ describe('one-shot cron lifecycle', () => {
         service.removeJob(job.id);
         expect(JSON.parse(mocks.send.mock.calls[1][0]).data).toEqual({
             threadId: info.threadId,
+            stopOrigin: expect.objectContaining({ requestId: expect.any(String), source: 'cron-stop' }),
             expectedCronGeneration: { cronRunId: info.runId, cronAttemptId: info.attemptId },
         });
     });
@@ -942,6 +946,7 @@ describe('cron run time limit and failure notices', () => {
         expect(sentTypes()).toEqual(['generate_response', 'stop_generation']);
         expect(JSON.parse(mocks.send.mock.calls[1][0]).data).toEqual({
             threadId: info.threadId,
+            stopOrigin: expect.objectContaining({ requestId: expect.any(String), source: 'cron-stop' }),
             expectedCronGeneration: { cronRunId: info.runId, cronAttemptId: info.attemptId },
         });
         expect(discord).toHaveBeenCalledOnce();

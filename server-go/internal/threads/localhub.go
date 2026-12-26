@@ -252,6 +252,7 @@ type localFrame struct {
 	Data *struct {
 		ThreadID               any `json:"threadId"`
 		ExpectedCronGeneration any `json:"expectedCronGeneration"`
+		StopOrigin             any `json:"stopOrigin"`
 	} `json:"data"`
 }
 
@@ -304,7 +305,7 @@ func (s *Service) onLocalFrame(st *clientState, id string, msg []byte) bool {
 			// matchesCronGenerationStop: only the Node-less cron turn it
 			// names stops (cronowner.go); else no generation to stop.
 			if tid, ok := f.Data.ThreadID.(string); ok && s.cronStopTurn(tid, jsonx.Marshal(f.Data.ExpectedCronGeneration)) != "" {
-				s.localStopTurn(tid)
+				s.localStopTurn(tid, jsonx.Marshal(f.Data.StopOrigin))
 			}
 			return false
 		}
@@ -312,7 +313,7 @@ func (s *Service) onLocalFrame(st *clientState, id string, msg []byte) bool {
 			return false // G7 (d) (idleprep.go): the idle driver prepares its send
 		}
 		if tid, ok := f.Data.ThreadID.(string); ok && s.ctl != nil && s.nodeLessTurn(s.goTurnOf(tid)) {
-			s.localStopTurn(tid) // G7 (d) step 6 (localstop.go): Node holds nothing of it
+			s.localStopTurn(tid, jsonx.Marshal(f.Data.StopOrigin)) // G7 (d) step 6 (localstop.go): Node holds nothing of it
 			return false
 		}
 		if tid, ok := f.Data.ThreadID.(string); ok && TurnEntryInGo() && !s.ctl.Gen.Busy(tid) {

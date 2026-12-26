@@ -9,6 +9,7 @@ package threads
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"time"
 )
@@ -100,7 +101,7 @@ func (s *Service) serveStopLocal(st *clientState, threadID, turnID string, relea
 // a thread whose generation is a Node-less turn. false: no such turn (the
 // caller goes on as before). A turn that had finished or was aborted
 // already gets the idle reset: Node holds nothing to stop.
-func (s *Service) localStopTurn(threadID string) bool {
+func (s *Service) localStopTurn(threadID string, origins ...json.RawMessage) bool {
 	if s.ctl == nil {
 		return false
 	}
@@ -108,7 +109,11 @@ func (s *Service) localStopTurn(threadID string) bool {
 	if !ok || !s.nodeLessTurn(turnID) {
 		return false
 	}
-	if s.serveStop(nil, threadID, turnID) {
+	origin := internalStopTrace("server-stop")
+	if len(origins) > 0 && readStopTrace(origins[0]).RequestID != "unknown" {
+		origin = origins[0]
+	}
+	if s.serveStop(nil, threadID, turnID, origin) {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)

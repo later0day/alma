@@ -435,6 +435,7 @@ func (s *Service) onMessage(c *wshub.Client, msg []byte) {
 	if !ok {
 		return
 	}
+	msg = s.stampStop(c, id, msg)
 	s.stopSubagentsOf(msg)
 	if s.OnRoomSend != nil && s.OnRoomSend(msg) {
 		return

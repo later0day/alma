@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,10 @@ func TestStopWithNodeAwake(t *testing.T) {
 			if env.Op != "message" || !strings.Contains(env.Payload, "stop_generation") {
 				continue
 			}
-			if env.Payload != `{"type":"stop_generation","data":{"threadId":"th3"}}` {
+			var frame stopFrame
+			_ = json.Unmarshal([]byte(env.Payload), &frame)
+			origin := readStopTrace(frame.Data.StopOrigin)
+			if frame.Type != "stop_generation" || frame.Data.ThreadID != "th3" || origin.Source != "server-stop" || origin.RequestID == "unknown" {
 				t.Fatalf("Node got %s", env.Payload)
 			}
 		case <-deadline:

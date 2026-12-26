@@ -340,7 +340,7 @@ func (a *App) messageMenu(c *ui.Context, p *theme.Palette, ts *threadState, m *a
 			}
 			if a.msgMenuItem(c, p, "delete", luTrash2, i18n.T("chat.messageMenu.deleteMessage", "Delete Message"), p.Destructive, p.Destructive.Alpha(.1), false, nil).Clicked() {
 				if a.generating[ts.id] && a.w4InLiveTurn(ts, m.ID) { // w4_text.go: only the running turn
-					a.stop(ts.id)
+					a.stopWithSource(ts.id, "message-delete")
 				}
 				a.deleteMessage(ts.id, m.ID)
 				close()

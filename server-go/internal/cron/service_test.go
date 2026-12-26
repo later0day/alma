@@ -23,6 +23,21 @@ import (
 // reads; time is a fake clock passed to the service and to the watchdog's
 // check, since the Go timers run in real time.
 
+func stopControlData(t *testing.T, value any) *jsonx.Object {
+	t.Helper()
+	d, ok := jsonx.AsObject(value)
+	if !ok {
+		t.Fatal("stop data is not an object")
+	}
+	origin, ok := jsonx.AsObject(d.Val("stopOrigin"))
+	if !ok || origin.Val("source") != "cron-stop" || !strings.HasPrefix(toStr(origin.Val("requestId")), "go-cron-") {
+		t.Fatal("cron stop lost its provenance")
+	}
+	out := d.Clone()
+	out.Delete("stopOrigin")
+	return out
+}
+
 func mustParse(t *testing.T, s string) any {
 	t.Helper()
 	v, err := jsonx.Parse([]byte(s))
@@ -856,7 +871,7 @@ func TestCutOffRunIsClosedWhenNotResumedOrGone(t *testing.T) {
 	}
 	// The recovery turn carries no cron ids: the stop names only the run's own thread.
 	sent := h2.sent()
-	if len(sent) != 1 || sent[0].Val("type") != "stop_generation" || jsonx.MarshalString(sent[0].Val("data")) != `{"threadId":"`+info.threadID+`"}` {
+	if len(sent) != 1 || sent[0].Val("type") != "stop_generation" || jsonx.MarshalString(stopControlData(t, sent[0].Val("data"))) != `{"threadId":"`+info.threadID+`"}` {
 		t.Fatalf("sent %v", h2.sentTypes())
 	}
 }
@@ -1247,7 +1262,7 @@ func TestDeletingARunningReminderStopsOnlyItsOwnGeneration(t *testing.T) {
 		t.Fatalf("sent %v", h.sentTypes())
 	}
 	want := `{"threadId":"` + info.threadID + `","expectedCronGeneration":{"cronRunId":"` + info.runID + `","cronAttemptId":"` + info.attemptID + `"}}`
-	if got := jsonx.MarshalString(sent[1].Val("data")); got != want {
+	if got := jsonx.MarshalString(stopControlData(t, sent[1].Val("data"))); got != want {
 		t.Fatalf("stop_generation %s", got)
 	}
 	if r := h.runs(job); len(r) != 1 || r[0]["error"] != "Job removed while running" {
@@ -1285,7 +1300,7 @@ func TestTimeLimitStopsRunAndSendsNotice(t *testing.T) {
 		t.Fatalf("sent %v", h.sentTypes())
 	}
 	want := `{"threadId":"` + info.threadID + `","expectedCronGeneration":{"cronRunId":"` + info.runID + `","cronAttemptId":"` + info.attemptID + `"}}`
-	if got := jsonx.MarshalString(sent[1].Val("data")); got != want {
+	if got := jsonx.MarshalString(stopControlData(t, sent[1].Val("data"))); got != want {
 		t.Fatalf("stop_generation %s", got)
 	}
 	h.eventually("the failure notice", func() bool { return strings.HasSuffix(toStr(h.runError(job)), "[Failure Notice Sent]") })
@@ -1583,20 +1598,20 @@ func TestDeliverTargetViaAgent(t *testing.T) {
 func TestReasoningEffortValidationAndExecution(t *testing.T) {
 	// Validation accepts canonical levels (case/whitespace normalized) and empty/null clears.
 	for in, want := range map[any]string{
-		nil:            "",
-		undefined:      "",
-		"":             "",
-		"   ":          "",
-		"off":          "off",
-		"low":          "low",
-		"medium":       "medium",
-		"high":         "high",
-		"xhigh":        "xhigh",
-		"max":          "max",
-		"ultra":        "ultra",
-		"persistent":   "persistent",
-		"  HIGH \t":    "high",
-		"XHigh":        "xhigh",
+		nil:          "",
+		undefined:    "",
+		"":           "",
+		"   ":        "",
+		"off":        "off",
+		"low":        "low",
+		"medium":     "medium",
+		"high":       "high",
+		"xhigh":      "xhigh",
+		"max":        "max",
+		"ultra":      "ultra",
+		"persistent": "persistent",
+		"  HIGH \t":  "high",
+		"XHigh":      "xhigh",
 	} {
 		got, err := validateReasoningEffort(in)
 		if err != nil || got != want {

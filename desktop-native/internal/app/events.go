@@ -32,7 +32,7 @@ func (a *App) handleEvent(ev api.Event) {
 	a.extOnEvent(ev)  // ext_live.go: a bot chat new to the list, with Show External Chats on
 	a.bdOnEvent(ev)   // bd_api.go: board_changed
 	a.memExtractOnEvent(ev)
-	a.lgOnEvent(ev)   // lg_page.go: legion_changed
+	a.lgOnEvent(ev) // lg_page.go: legion_changed
 	if ev.Type == "lead_changed" || ev.Type == "legion_changed" {
 		a.leadRefreshAll()
 		a.leadNudgeAll() // lead.go: links polled slowly while they hold nothing
@@ -797,12 +797,7 @@ func (a *App) watchOptimistic(sock *api.Socket, sent uint64, threadID, oid, typ 
 }
 
 func (a *App) stop(threadID string) {
-	if a.socket == nil {
-		return
-	}
-	a.held.takeBack(threadID) // send_hold.go: a message still waiting for the server
-	send := a.ux34Sender(threadID, a.socket, "stop_generation", map[string]any{"threadId": threadID})
-	go func() { _ = send() }()
+	a.stopWithSource(threadID, "native-stop")
 }
 
 func (a *App) regenerate(threadID, assistantID string) {

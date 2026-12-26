@@ -380,6 +380,7 @@
             "cancelQuote": "Remove quote",
             "notePlaceholder": "Reply to this passage…"
         },
+        "responseStopped": "Response stopped. The content above may be incomplete; send a message to continue.",
         "responseInterrupted": "Response interrupted. The content above may be incomplete; send another message to continue.",
         "workedFor": "Worked for {{duration}}",
         "backgroundAgentsRunning_one": "{{count}} agent still running in the background · continues automatically when it finishes",

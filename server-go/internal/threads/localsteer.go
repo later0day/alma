@@ -68,7 +68,7 @@ func (s *Service) localSteer(msg []byte) bool {
 		// fresh turn (the idle driver, whose entry waits for the stopped
 		// turn's finish).
 		log.Printf("[BGResume] user message arrived during a background-resume turn; stopping the automated turn for thread %s", f.Data.ThreadID)
-		s.localStopTurn(f.Data.ThreadID)
+		s.localStopTurn(f.Data.ThreadID, internalStopTrace("background-resume-steer"))
 	}
 	if !served {
 		if keyed {

@@ -1499,7 +1499,7 @@ func (a *App) cmpSendNow(key string) {
 			a.cmp.sendAll = map[string]bool{}
 		}
 		a.cmp.sendAll[key] = true
-		a.stop(key)
+		a.stopWithSource(key, "queue-send-now")
 		return // the generating→false transition flushes
 	}
 	if a.cmpCompacting(key) {

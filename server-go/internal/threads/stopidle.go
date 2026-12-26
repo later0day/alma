@@ -9,6 +9,7 @@ package threads
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -17,6 +18,10 @@ import (
 // StopIdle serves stopGeneration(threadID) in Go while Node is idle;
 // false: not served (ask Node).
 func (s *Service) StopIdle(threadID string) bool {
+	return s.stopIdle(threadID, internalStopTrace("server-idle-stop"))
+}
+
+func (s *Service) stopIdle(threadID string, origin json.RawMessage) bool {
 	if s == nil || threadID == "" || !s.local() {
 		return false
 	}
@@ -24,7 +29,7 @@ func (s *Service) StopIdle(threadID string) bool {
 		return true
 	}
 	if s.nodeLessTurn(s.goTurnOf(threadID)) {
-		return s.localStopTurn(threadID)
+		return s.localStopTurn(threadID, origin)
 	}
 	if !TurnEntryInGo() || s.ctl.Gen.Busy(threadID) {
 		return false
@@ -44,16 +49,18 @@ func (s *Service) Stop(threadID string) bool {
 	if s == nil || s.ctl == nil || threadID == "" {
 		return false
 	}
+	origin := internalStopTrace("server-stop")
+	stopLog("requested", map[string]any{"threadId": stopToken(threadID), "origin": readStopTrace(origin)})
 	if s.ctl.StopSubagents != nil {
 		if ids := s.ctl.StopSubagents(threadID); len(ids) > 0 {
 			log.Printf("[threads] thread %s: stop ended subagents %v", threadID, ids)
 		}
 	}
-	if s.StopIdle(threadID) || s.stopPrep(threadID) {
+	if s.stopIdle(threadID, origin) || s.stopPrep(threadID) {
 		return true
 	}
 	if s.nodeLessTurn(s.goTurnOf(threadID)) {
-		return s.localStopTurn(threadID) // Go's alone, with Node up too
+		return s.localStopTurn(threadID, origin) // Go's alone, with Node up too
 	}
 	if !s.ctl.Gen.Busy(threadID) || s.Channel == nil {
 		return false
@@ -63,7 +70,7 @@ func (s *Service) Stop(threadID string) bool {
 	// a stop never overtakes its send.
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
-	frame := jsonx.Marshal(stopFrame{Type: "stop_generation", Data: stopFrameData{ThreadID: threadID}})
+	frame := jsonx.Marshal(stopFrame{Type: "stop_generation", Data: stopFrameData{ThreadID: threadID, StopOrigin: origin}})
 	return s.Channel.SendUpstream(ctx, jsonx.Marshal(envelope{Type: "__alma_go", Op: "message", ClientID: goalClientID, Payload: string(frame)})) == nil
 }
 
@@ -73,5 +80,6 @@ type stopFrame struct {
 }
 
 type stopFrameData struct {
-	ThreadID string `json:"threadId"`
+	ThreadID   string          `json:"threadId"`
+	StopOrigin json.RawMessage `json:"stopOrigin,omitempty"`
 }

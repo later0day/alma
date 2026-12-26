@@ -21,6 +21,7 @@ import { forgetIntervalPhase, observeIntervalPhase, validateNativeInterval } fro
 import { routineReplyTo } from '../personal/replyTarget';
 import { getProjectRunDefaults } from '../projectCard';
 import type { ChatMessageReplyTo, ReasoningEffort } from '../database-schema';
+import { logStopOrigin, readStopOrigin, stopCallSite } from '../stop-origin';
 
 export type ScheduleType = 'at' | 'every' | 'cron';
 export type ExecutionMode = 'main' | 'isolated';
@@ -1076,6 +1077,8 @@ export class CronService {
     }
 
     private stopOwnedGeneration(info: { threadId: string; runId?: string; attemptId?: string; recovering?: boolean }): void {
+        const stopOrigin = readStopOrigin(undefined, 'cron-stop');
+        logStopOrigin('sent', { threadId: info.threadId, origin: stopOrigin, caller: stopCallSite() });
         if (this.ws?.readyState === WebSocket.OPEN)
             this.ws.send(
                 JSON.stringify({
@@ -1083,9 +1086,10 @@ export class CronService {
                     // A recovery turn carries no cron ids; the thread is the
                     // run's own hidden one, so the stop is not scoped.
                     data: info.recovering
-                        ? { threadId: info.threadId }
+                        ? { threadId: info.threadId, stopOrigin }
                         : {
                               threadId: info.threadId,
+                              stopOrigin,
                               expectedCronGeneration: { cronRunId: info.runId, cronAttemptId: info.attemptId },
                           },
                 })

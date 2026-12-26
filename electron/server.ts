@@ -2,6 +2,8 @@
 // Patch ws.WebSocket for proxy support BEFORE discord.js loads (it captures ws.WebSocket at import time)
 import { gateTurnToolSet, turnCatalogForChosen, turnChosenToolKeys } from './turn-tool-set';
 import { afterActive, userWaitState } from './user-wait';
+import { logStopOrigin, readStopOrigin, stopCallSite, type StopOrigin } from './stop-origin';
+import { deferGenerationStop, matchesGenerationStop } from './generation-stop';
 import { eventLoopBlockedMsSince, startEventLoopLagMonitor } from './eventLoopLag';
 import {
     DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
@@ -22866,6 +22868,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                 await this.generateChatResponse(threadId, model, userMessage, turnOpts);
             } else if (payload.type === 'stop_generation') {
                 const { threadId, expectedCronGeneration } = payload.data;
+                if (!matchesGenerationStop(payload.data.expectedGeneration, this.activeGenerations.get(threadId))) {
+                    logStopOrigin('stale-ignored', { threadId, origin: readStopOrigin(payload.data.stopOrigin, 'unlabelled-client') });
+                    return;
+                }
                 if (expectedCronGeneration) {
                     // B28: for a thread Go is in, Go's registry names the generation
                     // (its id is Node's controller's when the mirror agrees).
@@ -22876,7 +22882,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 // A user's Stop ends the subagents this conversation started
                 // too, background ones included: they ran on after it (Discord: 周一凡).
                 this.stopThreadSubagents(threadId);
-                this.stopGeneration(threadId);
+                this.stopGeneration(threadId, { stopOrigin: readStopOrigin(payload.data.stopOrigin, 'unlabelled-client') });
             }
         } catch (error) {
             claimOutcome = 'error';
@@ -25974,7 +25980,9 @@ Write it in the same language as the user's message (or the agent's reply if the
         }
     }
 
-    stopGeneration(threadId: string, opts?: { superseded?: boolean }) {
+    stopGeneration(threadId: string, opts?: { superseded?: boolean; stopOrigin?: StopOrigin }) {
+        opts = { ...opts, stopOrigin: opts?.stopOrigin ?? readStopOrigin(undefined, opts?.superseded ? 'supersede' : 'node-stop') };
+        logStopOrigin('requested', { threadId, origin: opts.stopOrigin!, caller: stopCallSite(), reason: opts.superseded ? 'supersede' : 'stop' });
         // Startup recovery resuming this thread's interrupted subagents: Stop
         // ends that too (no generation holds the thread while it runs).
         if (!opts?.superseded) {
@@ -25991,7 +25999,13 @@ Write it in the same language as the user's message (or the agent's reply if the
         const finalizing = this.goTurnBridge?.stopGate(threadId);
         if (finalizing) {
             console.log(`[Stop] thread ${threadId}: Go turn's stop gate — stop deferred until Go answers`);
-            void finalizing.then(() => this.stopGeneration(threadId, opts));
+            deferGenerationStop(
+                finalizing,
+                this.activeGenerations.get(threadId),
+                () => this.activeGenerations.get(threadId),
+                () => this.stopGeneration(threadId, opts),
+                () => logStopOrigin('stale-ignored', { threadId, origin: opts!.stopOrigin! })
+            );
             return;
         }
         // B28: for a thread Go is in, Go's registry answers whether a
