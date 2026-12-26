@@ -103,7 +103,11 @@ const flush = async () => {
 
 /** v with every "@DIR@" in its strings as dir. */
 function withDir(v: Json, dir: string): Json {
-    return JSON.parse(JSON.stringify(v ?? null).split('@DIR@').join(dir.replace(/\\/g, '\\\\')));
+    return JSON.parse(
+        JSON.stringify(v ?? null)
+            .split('@DIR@')
+            .join(dir.replace(/\\/g, '\\\\'))
+    );
 }
 
 async function runCase(c: Json, dir: string): Promise<unknown> {
@@ -118,6 +122,8 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
     fs.mkdirSync(dataDir, { recursive: true });
     const svc = new HerdrService({ dataDir });
     const s = svc as unknown as Record<string, any>;
+    s.panePermissionMode = () => undefined;
+    s.paneHealthOf = () => ({ limit: null, disc: null, bareShell: false });
     s.hub.stop();
     let calls: unknown[] = [];
     const env: Json = withDir({ ...(c.env ?? {}) }, dir);
@@ -148,8 +154,7 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
         return typeof f === 'string' ? { transcript: { path: path.join(dir, f) }, sessionId: '' } : { error: 'no_agent_session' };
     };
     // The rest of the hub listener is other slices' work.
-    for (const k of ['restoreAutoArchived', 'foldSameNamed', 'migrateSettled', 'sweepSleep', 'noteAgentExits', 'checkIdle'])
-        s[k] = async () => undefined;
+    for (const k of ['restoreAutoArchived', 'foldSameNamed', 'migrateSettled', 'sweepSleep', 'noteAgentExits', 'checkIdle']) s[k] = async () => undefined;
     for (const k of ['announceMigrate', 'noteUse', 'nameNewPanes', 'nameCodexSessions', 'nameClaudeSessions', 'namePiSessions', 'used', 'statusChanged'])
         s[k] = () => undefined;
     s.activity = { update: () => undefined };

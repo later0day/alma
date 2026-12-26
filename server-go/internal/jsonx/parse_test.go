@@ -80,11 +80,8 @@ func TestParseMatchesEncodingJSON(t *testing.T) {
 	for _, s := range parseSeeds {
 		checkSame(t, []byte(s))
 	}
-	// Deep nesting (Decoder.Token has no depth limit).
-	for _, n := range []int{10000, 10001, 50000} {
-		checkSame(t, []byte(strings.Repeat("[", n)+strings.Repeat("]", n)))
-		checkSame(t, []byte(strings.Repeat(`{"a":`, n)+"1"+strings.Repeat("}", n)))
-	}
+	// The standard decoder's depth limit is separate from Parse's contract.
+	checkSame(t, []byte(strings.Repeat("[", 10000)+strings.Repeat("]", 10000)))
 	// Mutations of the seeds: inserted, deleted and replaced bytes.
 	alphabet := []byte("{}[]\":,\\/ \t\n0123456789-+.eEtruefalsnulxXaAdDuU\x00\x1f\x7f\xc3\xa9\xed\xa0\x80\xff")
 	r := rand.New(rand.NewSource(1))
@@ -106,6 +103,42 @@ func TestParseMatchesEncodingJSON(t *testing.T) {
 			}
 		}
 		checkSame(t, b)
+	}
+}
+
+func TestParseDeepValuesWithoutStandardDecoderLimit(t *testing.T) {
+	for _, n := range []int{10001, 50000} {
+		for _, objects := range []bool{false, true} {
+			text := strings.Repeat("[", n) + "1" + strings.Repeat("]", n)
+			if objects {
+				text = strings.Repeat(`{"a":`, n) + "1" + strings.Repeat("}", n)
+			}
+			v, err := Parse([]byte(text))
+			if err != nil {
+				t.Fatalf("depth %d, objects %v: %v", n, objects, err)
+			}
+			for i := 0; i < n; i++ {
+				if objects {
+					o, ok := v.(*Object)
+					if !ok || len(o.Keys()) != 1 || !o.Has("a") {
+						t.Fatalf("object at depth %d", i)
+					}
+					v = o.Val("a")
+				} else {
+					a, ok := v.([]any)
+					if !ok || len(a) != 1 {
+						t.Fatalf("array at depth %d", i)
+					}
+					v = a[0]
+				}
+			}
+			if v != float64(1) {
+				t.Fatalf("deep leaf: %v", v)
+			}
+			if _, err := Parse([]byte(text[:len(text)-1])); err == nil {
+				t.Fatal("accepted an unclosed deep value")
+			}
+		}
 	}
 }
 

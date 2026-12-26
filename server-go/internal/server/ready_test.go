@@ -98,6 +98,11 @@ func TestGoReadyUnblocksWhenEarlyTurnsOn(t *testing.T) {
 // running, and an in-flight GET /api/settings arriving in that window must
 // complete with 200 OK as soon as early serving activates instead of 503.
 func TestHealthAndSettingsDuringStartupSteps(t *testing.T) {
+	// New starts the background extension refresh once early serving activates.
+	// A developer's installed extension must not make this readiness-only test
+	// discover a real folder and wake the unconfigured lazy child for its source.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	for _, k := range []string{"ALMA_NODE_GEN_HEALTH", "ALMA_NODE_GEN_READY", "ALMA_NODE_GEN_OWNER", "ALMA_NODE_GEN_REGISTRY"} {
 		t.Setenv(k, "")
 	}

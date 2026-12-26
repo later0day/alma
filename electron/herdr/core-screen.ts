@@ -9,6 +9,8 @@
  * charset switch passed through raw shows up as a stray letter).
  */
 
+import widthRanges from '../../shared/lib/terminal-cell-widths.json';
+
 interface Cell {
     ch: string;
     /** The SGR parameters in effect, `''` for none. */
@@ -19,28 +21,18 @@ const BLANK: Cell = { ch: ' ', sgr: '' };
 
 /** Cells a character takes: 0 for marks that join the one before, 2 for wide ones. */
 export function cellWidth(cp: number): number {
-    // Joiners, variation selectors and skin tones change the character before.
-    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0100 && cp <= 0xe01ef)) return 0;
     if (cp < 0x300) return 1;
-    if (/\p{M}/u.test(String.fromCodePoint(cp))) return 0;
-    if (
-        (cp >= 0x1100 && cp <= 0x115f) ||
-        (cp >= 0x2e80 && cp <= 0x303e) ||
-        (cp >= 0x3041 && cp <= 0x33ff) ||
-        (cp >= 0x3400 && cp <= 0x4dbf) ||
-        (cp >= 0x4e00 && cp <= 0x9fff) ||
-        (cp >= 0xa000 && cp <= 0xa4cf) ||
-        (cp >= 0xac00 && cp <= 0xd7a3) ||
-        (cp >= 0xf900 && cp <= 0xfaff) ||
-        (cp >= 0xfe30 && cp <= 0xfe4f) ||
-        (cp >= 0xff00 && cp <= 0xff60) ||
-        (cp >= 0xffe0 && cp <= 0xffe6) ||
-        (cp >= 0x1f300 && cp <= 0x1f64f) ||
-        (cp >= 0x1f900 && cp <= 0x1f9ff) ||
-        (cp >= 0x20000 && cp <= 0x3fffd)
-    )
-        return 2;
-    return /\p{Emoji_Presentation}/u.test(String.fromCodePoint(cp)) ? 2 : 1;
+    if (!Number.isInteger(cp) || cp > 0x10ffff) throw new RangeError('Invalid Unicode code point');
+    // Pin the same Unicode 16 table as Go. Runtime Unicode properties change
+    // across Node/OS updates and otherwise shift a terminal's cursor columns.
+    let lo = 0,
+        hi = widthRanges.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (widthRanges[mid][1] < cp) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < widthRanges.length && widthRanges[lo][0] <= cp ? widthRanges[lo][2] : 1;
 }
 
 /** SGR parameters after `params` is applied to `current`: a reset (0 or empty) starts over. */
@@ -217,8 +209,7 @@ export function renderRepaintScreen(
                                 main = null;
                             }
                             pendingWrap = false;
-                        }
-                        else {
+                        } else {
                             const kind = MOUSE_MODES[mode];
                             if (kind) tracking = on ? kind : tracking === kind ? null : tracking;
                         }

@@ -43,6 +43,7 @@ type aheadCase struct {
 	g           *countedGit
 	now         int64
 	base, extra string
+	objectMerge bool
 }
 
 func newAheadCase(t *testing.T, files int) *aheadCase {
@@ -52,6 +53,9 @@ func newAheadCase(t *testing.T, files int) *aheadCase {
 	}
 	root := t.TempDir()
 	a := &aheadCase{t: t, main: filepath.Join(root, "main"), dir: filepath.Join(root, "wt"), g: &countedGit{}, now: 1}
+	help, _ := exec.Command("git", "merge-file", "-h").CombinedOutput()
+	// Recent Git renders the option as --[no-]object-id in help.
+	a.objectMerge = strings.Contains(string(help), "object-id") && strings.Contains(string(help), "diff-algorithm")
 	landedGitT(t, root, "init", "-q", "-b", "main", a.main)
 	for i := range files {
 		a.write(a.main, fmt.Sprintf("d%d/f%d.txt", i%3, i), a.body(i, ""))
@@ -130,7 +134,7 @@ func TestLandedAheadStands(t *testing.T) {
 	a.write(a.main, "d1/f1.txt", a.body(1, " by main"))
 	a.commit(a.main, "main")
 	n, calls := a.ask("first")
-	if n != 1 || ran(calls, "merge-file") != 2 || ran(calls, "merge-tree") != 0 {
+	if n != 1 || (a.objectMerge && (ran(calls, "merge-file") != 2 || ran(calls, "merge-tree") != 0)) || (!a.objectMerge && ran(calls, "merge-tree") != 1) {
 		t.Fatalf("first: %d, ran %q", n, calls)
 	}
 	if _, calls = a.ask("again"); len(calls) != 0 {
@@ -139,7 +143,8 @@ func TestLandedAheadStands(t *testing.T) {
 	for i := range 3 {
 		a.write(a.main, "d2/f2.txt", a.body(2, fmt.Sprint(" push ", i)))
 		a.commit(a.main, "elsewhere")
-		if _, calls = a.ask("elsewhere"); len(calls) != 5 || ran(calls, "merge")-ran(calls, "merge-base --is-ancestor") != 0 {
+		_, calls = a.ask("elsewhere")
+		if (a.objectMerge && (len(calls) != 5 || ran(calls, "merge")-ran(calls, "merge-base --is-ancestor") != 0)) || (!a.objectMerge && ran(calls, "merge-tree") != 1) {
 			t.Fatalf("elsewhere: ran %q", calls)
 		}
 	}
@@ -198,7 +203,7 @@ func TestLandedAheadKept(t *testing.T) {
 	a.write(a.main, "d1/f1.txt", a.body(1, " pushed"))
 	a.commit(a.main, "push")
 	again()
-	if _, calls := a.ask("pushed while away"); ran(calls, "merge-file")+ran(calls, "merge-tree") != 0 {
+	if _, calls := a.ask("pushed while away"); (a.objectMerge && ran(calls, "merge-file")+ran(calls, "merge-tree") != 0) || (!a.objectMerge && ran(calls, "merge-tree") != 1) {
 		t.Fatalf("pushed while away: ran %q", calls)
 	}
 	a.extra = "shallow 1 1|"
@@ -317,8 +322,11 @@ func TestLandedAheadRandom(t *testing.T) {
 					kept++
 				}
 			}
-			if kept == 0 {
+			if a.objectMerge && kept == 0 {
 				t.Error("no answer was ever kept")
+			}
+			if !a.objectMerge {
+				t.Log("old Git: checking full-merge fallback against the same Git oracle on every step")
 			}
 			t.Logf("%d of %d answers without a merge", kept, steps)
 		})

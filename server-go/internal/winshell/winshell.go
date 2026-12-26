@@ -7,6 +7,7 @@ package winshell
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -42,10 +43,11 @@ func Pref(v any) string {
 	return "auto"
 }
 
-// pathDirs is env.PATH split at path.delimiter, empty entries dropped.
+// pathDirs reads the Windows child's PATH, even when inspecting it on a
+// different host. A host's ':' delimiter would split Windows drive letters.
 func pathDirs(env Env) []string {
 	var out []string
-	for _, d := range strings.Split(env("PATH"), string(os.PathListSeparator)) {
+	for _, d := range strings.Split(env("PATH"), ";") {
 		if d != "" {
 			out = append(out, d)
 		}
@@ -115,7 +117,7 @@ func PowerShellPath(env Env, exists Exists) string {
 
 // IsPwsh is isPwsh: the shell is PowerShell 7+.
 func IsPwsh(shellPath string) bool {
-	return strings.ToLower(filepath.Base(shellPath)) == pwshExe
+	return strings.EqualFold(path.Base(strings.ReplaceAll(shellPath, `\`, "/")), pwshExe)
 }
 
 // Resolve is getShellInfo on win32 for the preference pref (Pref's).

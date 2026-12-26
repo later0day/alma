@@ -97,6 +97,42 @@ func TestGrepAsPgrep(t *testing.T) {
 	}
 }
 
+func TestGrepOmitsZombie(t *testing.T) {
+	child := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { child.Wait() })
+	pid := int32(child.Process.Pid)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var list []proc
+		if !processes(&list) {
+			t.Fatal("cannot inspect child")
+		}
+		found := false
+		for _, p := range list {
+			if p.pid == pid && p.stat == zombie {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child never became a zombie before Wait")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, args := range [][]string{{"."}, {"-f", "."}} {
+		out, ok := Grep(args)
+		if !ok || setOf(out)[strconv.Itoa(int(pid))] {
+			t.Fatalf("zombie present in %q: readable=%v", args, ok)
+		}
+	}
+}
+
 // A process seen is not read again until it is a minute old in the list,
 // a new one is found at once, and one that is gone is forgotten.
 func TestGrepReadsNewProcessesOnly(t *testing.T) {

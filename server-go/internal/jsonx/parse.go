@@ -13,10 +13,10 @@ var ErrTrailing = errors.New("jsonx: unexpected data after the JSON value")
 
 var errSyntax = errors.New("jsonx: invalid JSON")
 
-// Parse decodes one JSON value (JSON.parse). It accepts exactly what
-// encoding/json accepts and decodes strings as it does (invalid UTF-8 and
-// unpaired surrogate escapes become U+FFFD) and, like the Decoder.Token
-// loop it replaces, without a nesting limit, in one pass over data.
+// Parse decodes one JSON value (JSON.parse), without a nesting limit. Its
+// syntax and string decoding match encoding/json (invalid UTF-8 and unpaired
+// surrogate escapes become U+FFFD); encoding/json's own nesting limit does
+// not apply here. Values are read in one pass over data.
 func Parse(data []byte) (any, error) {
 	p := parser{s: data}
 	p.ws()

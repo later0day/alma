@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -31,7 +30,7 @@ func TestG292WinShellFact(t *testing.T) {
 	pwsh := filepath.Join(pwshDir, "pwsh.exe")
 	files := map[string]bool{filepath.Join(gitDir, "cmd", "git.exe"): true, bash: true, pwsh: true}
 	exists := func(p string) bool { return files[p] }
-	s := &Server{nodeEnv: []string{"PATH=nowhere", "Path=" + filepath.Join(gitDir, "cmd") + string(os.PathListSeparator) + pwshDir}}
+	s := &Server{nodeEnv: []string{"PATH=nowhere", "Path=" + filepath.Join(gitDir, "cmd") + ";" + pwshDir}}
 
 	fact := func() (string, string) {
 		t.Helper()

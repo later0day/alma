@@ -97,23 +97,21 @@ func TestCallAnswers(t *testing.T) {
 	}
 }
 
-// The request is written before herdr's first read, so herdr's 100ms poll
-// never runs: 50 calls stay far below one poll each.
+// Most requests reach the socket before herdr's first read. A small sample
+// can fail when the scheduler happens to run Accept first a few times; use
+// a larger sample with the same 6% miss budget. Count actual empty reads,
+// not wall time, which also includes unrelated CPU preemption.
 func TestCallBeatsHerdrsPoll(t *testing.T) {
 	sock, misses := fakeHerdr(t, 100*time.Millisecond, func(string) string { return `{"id":"x","result":{}}` })
 	start := time.Now()
-	slow := 0
-	for i := 0; i < 50; i++ {
-		s := time.Now()
+	const calls, maxMisses = 500, 30
+	for i := 0; i < calls; i++ {
 		if _, _, err := Call(sock, `{"id":"x","method":"ping"}`, time.Second); err != nil {
 			t.Fatal(err)
 		}
-		if time.Since(s) > 60*time.Millisecond {
-			slow++
-		}
 	}
-	if slow > 3 {
-		t.Fatalf("%d of 50 calls waited for herdr's poll (misses %d, %v in all)", slow, misses(), time.Since(start))
+	if n := misses(); n > maxMisses {
+		t.Fatalf("%d of %d calls waited for herdr's poll (budget %d, %v in all)", n, calls, maxMisses, time.Since(start))
 	}
 }
 

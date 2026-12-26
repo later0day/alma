@@ -532,7 +532,11 @@ func thinkTimes(ids []string, seed uint64) func(string) time.Duration {
 	rng := rand.New(rand.NewPCG(seed, seed*7+1))
 	base := map[string]time.Duration{}
 	for i, id := range ids {
-		base[id] = (40*time.Millisecond + time.Duration(i)*80*time.Millisecond/time.Duration(len(ids))) * roomTestScale
+		// Rotate which member is fastest between runs. Random jitter alone
+		// left the same member fastest in every small-room sample, making
+		// the no-fixed-rotation assertion depend on scheduler luck.
+		rank := (i + int(seed%uint64(len(ids)))) % len(ids)
+		base[id] = (40*time.Millisecond + time.Duration(rank)*80*time.Millisecond/time.Duration(len(ids))) * roomTestScale
 	}
 	var mu sync.Mutex
 	return func(id string) time.Duration {

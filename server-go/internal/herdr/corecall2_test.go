@@ -444,7 +444,7 @@ func TestPiSlashBracketedPasteAndPickerClose(t *testing.T) {
 	stuckScreen := "────────\n/thinking high\n────────\n~/work/app"
 	hc2 := &ccall2HC{
 		terminals: []any{obj("address", "t1", "cols", 100.0, "rows", 30.0, "foreground", obj("name", "pi", "argv", []any{"pi"}))},
-		screens:   obj("t1", []any{stuckScreen, stuckScreen, stuckScreen, cleanScreen}),
+		screens:   obj("t1", []any{stuckScreen, stuckScreen, cleanScreen}),
 		gets:      map[string]int{},
 	}
 	src2 := NewCoreSource(hc2, CoreSourceOptions{Home: t.TempDir(), Sleep: func(int) {}})

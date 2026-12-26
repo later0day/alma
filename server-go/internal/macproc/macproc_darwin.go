@@ -448,7 +448,7 @@ func (g *grep) look(now time.Time) (string, bool) {
 	for i := range list {
 		k := &list[i]
 		pid := k.pid
-		if k.flag&flagSystem != 0 || slices.Contains(mine, pid) {
+		if k.flag&flagSystem != 0 || k.stat == zombie || slices.Contains(mine, pid) {
 			continue
 		}
 		s, ok := g.seen[pid]

@@ -1,13 +1,19 @@
 package telegrambridge
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yetone/alma/server-go/internal/authbase"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 )
 
@@ -16,6 +22,23 @@ import (
 // messages (Bot API 10.1, words only in rich_message) never turn them into
 // "[media]" (X: @Orz_C). Only media without a caption is "[media]".
 func TestGroupHistoryKeepsMessageText(t *testing.T) {
+	// The text fixture includes photos and a document. Their Go downloads use
+	// NetRequest, not the rig's bot API stub; keep them on a local receiver too.
+	var downloads atomic.Int32
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api.telegram.org/bottok1/getFile":
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_path":"fixture/media"}}`)
+		case "/api.telegram.org/file/bottok1/fixture/media":
+			downloads.Add(1)
+			_, _ = io.WriteString(w, "fixture bytes")
+		default:
+			t.Errorf("unexpected media request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer tg.Close()
+	t.Setenv(authbase.Env, tg.URL)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := os.MkdirAll(filepath.Join(home, ".config", "alma"), 0o755); err != nil {
@@ -86,6 +109,9 @@ func TestGroupHistoryKeepsMessageText(t *testing.T) {
 	}
 	for _, c := range cases {
 		b.ownedUpdate(b.ctx, parsed(t, c.update))
+	}
+	if got := downloads.Load(); got != 3 {
+		t.Fatalf("media downloads = %d, want two photos and one document", got)
 	}
 	lastID := float64(10 + len(cases))
 	// The bot was asked, and its turn has the words and the rich message it
@@ -162,12 +188,22 @@ func TestGroupHistoryKeepsMessageText(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	for _, c := range cases {
-		if c.want == "[media]" {
-			continue
-		}
-		if !strings.Contains(state, jsonx.MarshalString(c.want)) {
-			t.Errorf("%s: %q not in state.json:\n%s", c.name, c.want, state)
+	var persisted struct {
+		GroupHistory map[string][]struct {
+			MessageID float64 `json:"messageId"`
+			Text      string  `json:"text"`
+		} `json:"groupHistory"`
+	}
+	if err := json.Unmarshal([]byte(state), &persisted); err != nil {
+		t.Fatalf("state.json: %v", err)
+	}
+	saved := persisted.GroupHistory["-1001234"]
+	if len(saved) != len(byID) {
+		t.Fatalf("persisted history has %d entries, want %d", len(saved), len(byID))
+	}
+	for _, e := range saved {
+		if want, ok := byID[e.MessageID]; !ok || e.Text != want {
+			t.Errorf("persisted message %v: %q, want live history %q", e.MessageID, e.Text, want)
 		}
 	}
 }

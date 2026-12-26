@@ -3,7 +3,18 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpencodeTabStarts, isOpencodeCopy, opencodeHistoryCopy, opencodeLines, opencodeSessionFor, opencodeSessionIn, opencodeSessionsIn, opencodeTitleMatches, opencodeTool, opencodeWinDir } from './opencode-history';
+import {
+    OpencodeTabStarts,
+    isOpencodeCopy,
+    opencodeHistoryCopy,
+    opencodeLines,
+    opencodeSessionFor,
+    opencodeSessionIn,
+    opencodeSessionsIn,
+    opencodeTitleMatches,
+    opencodeTool,
+    opencodeWinDir,
+} from './opencode-history';
 import { HerdrTranscript } from './transcript';
 
 const dirs: string[] = [];
@@ -121,14 +132,19 @@ describe('opencode history', () => {
             ...running,
             time: { created: 1796401629419, completed: 1796401632852 },
             content: [
-                { ...running.content[0], state: { status: 'completed', input: { path: 'b.txt', content: 'world\n' }, content: [{ type: 'text', text: 'Created b.txt' }] } },
+                {
+                    ...running.content[0],
+                    state: { status: 'completed', input: { path: 'b.txt', content: 'world\n' }, content: [{ type: 'text', text: 'Created b.txt' }] },
+                },
                 { type: 'text', text: 'Wrote it.' },
             ],
         };
         d.update('msg_a', done);
         d.add('msg_x', 'assistant', 9, {
             time: { created: 1796401632862 },
-            content: [{ type: 'tool', id: 'call_bad', name: 'bash', state: { status: 'completed', input: { command: 'false' }, content: [], metadata: { exit: 1 } } }],
+            content: [
+                { type: 'tool', id: 'call_bad', name: 'bash', state: { status: 'completed', input: { command: 'false' }, content: [], metadata: { exit: 1 } } },
+            ],
             error: { name: 'APIError', data: { message: 'rate limited' } },
         });
         expect(opencodeHistoryCopy(SES, d.db, copies)).toBe(file);
@@ -158,13 +174,23 @@ describe('opencode history', () => {
         const part = c.prepare('INSERT INTO part VALUES (?, ?, ?, ?)');
         msg.run('msg_1', 'ses_old', 1, JSON.stringify({ role: 'user', time: { created: 1791055513632 } }));
         part.run('prt_1', 'msg_1', 'ses_old', JSON.stringify({ type: 'text', text: 'hi' }));
-        msg.run('msg_2', 'ses_old', 2, JSON.stringify({ role: 'assistant', modelID: 'deepseek-flash', time: { created: 1791055513851, completed: 1791055515358 } }));
+        msg.run(
+            'msg_2',
+            'ses_old',
+            2,
+            JSON.stringify({ role: 'assistant', modelID: 'deepseek-flash', time: { created: 1791055513851, completed: 1791055515358 } })
+        );
         part.run('prt_2', 'msg_2', 'ses_old', JSON.stringify({ type: 'step-start' }));
         part.run(
             'prt_3',
             'msg_2',
             'ses_old',
-            JSON.stringify({ type: 'tool', callID: 'c1', tool: 'edit', state: { status: 'completed', input: { filePath: '/w/a.ts', oldString: 'a', newString: 'b' }, output: 'ok' } })
+            JSON.stringify({
+                type: 'tool',
+                callID: 'c1',
+                tool: 'edit',
+                state: { status: 'completed', input: { filePath: '/w/a.ts', oldString: 'a', newString: 'b' }, output: 'ok' },
+            })
         );
         part.run('prt_4', 'msg_2', 'ses_old', JSON.stringify({ type: 'text', text: 'Hi! What can I help you with?' }));
         part.run('prt_5', 'msg_2', 'ses_old', JSON.stringify({ type: 'step-finish' }));
@@ -208,9 +234,12 @@ describe('opencode history', () => {
         // Started later: its first sighting, less a little, and the same after.
         expect(starts.since('p2', 'opencode', 60_000)).toBe(58_000);
         expect(starts.since('p2', 'opencode', 90_000)).toBe(58_000);
-        // OpenCode quit and started again in the pane: a new fence.
+        // A brief blank foreground while sampling is not a new session.
         expect(starts.since('p2', null, 91_000)).toBe(0);
-        expect(starts.since('p2', 'opencode', 95_000)).toBe(93_000);
+        expect(starts.since('p2', 'opencode', 95_000)).toBe(58_000);
+        // An agent absent for a longer interval did quit: a new fence.
+        expect(starts.since('p2', null, 100_000)).toBe(0);
+        expect(starts.since('p2', 'opencode', 160_000)).toBe(158_000);
     });
 
     it("sees a write that left the database's time and size as they were", () => {
@@ -248,9 +277,15 @@ describe('opencode history', () => {
     });
 
     it("maps OpenCode's tools", () => {
-        expect(opencodeTool('grep', { pattern: 'x', path: 'src', include: '*.ts' })).toEqual({ name: 'Grep', input: { pattern: 'x', path: 'src', glob: '*.ts' } });
+        expect(opencodeTool('grep', { pattern: 'x', path: 'src', include: '*.ts' })).toEqual({
+            name: 'Grep',
+            input: { pattern: 'x', path: 'src', glob: '*.ts' },
+        });
         expect(opencodeTool('webfetch', { url: 'https://a.b' }).name).toBe('WebFetch');
-        expect(opencodeTool('todowrite', { todos: [{ content: 'a', status: 'pending' }] })).toEqual({ name: 'TodoWrite', input: { todos: [{ content: 'a', status: 'pending' }] } });
+        expect(opencodeTool('todowrite', { todos: [{ content: 'a', status: 'pending' }] })).toEqual({
+            name: 'TodoWrite',
+            input: { todos: [{ content: 'a', status: 'pending' }] },
+        });
         expect(opencodeTool('mystery', { a: 1 })).toEqual({ name: 'mystery', input: { a: 1 } });
         expect(isOpencodeCopy(path.join(os.tmpdir(), 'alma-opencode-history', 'ses_x.jsonl'))).toBe(true);
     });
@@ -274,8 +309,22 @@ describe('opencode history', () => {
             JSON.stringify({ time: { created: 1796401614962, completed: 1796401629403 }, model: { id: 'deepseek-v4.1-flash' }, content: [] })
         );
         const insPart = c.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, 0, 0, ?)');
-        insPart.run('msg_a', SES, 0, 'reasoning', null, JSON.stringify({ type: 'reasoning', text: 'Check Admin/Order first.', time: { created: 1796401620000 } }));
-        insPart.run('msg_a', SES, 1, 'tool', 'call_stream', JSON.stringify({ type: 'tool', id: 'call_stream', name: 'bash', state: { status: 'streaming', input: '{"com' } }));
+        insPart.run(
+            'msg_a',
+            SES,
+            0,
+            'reasoning',
+            null,
+            JSON.stringify({ type: 'reasoning', text: 'Check Admin/Order first.', time: { created: 1796401620000 } })
+        );
+        insPart.run(
+            'msg_a',
+            SES,
+            1,
+            'tool',
+            'call_stream',
+            JSON.stringify({ type: 'tool', id: 'call_stream', name: 'bash', state: { status: 'streaming', input: '{"com' } })
+        );
         insPart.run(
             'msg_a',
             SES,

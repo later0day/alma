@@ -24,6 +24,7 @@ vi.mock('./rendererArtifacts', async importOriginal => {
     const actual = await importOriginal<typeof import('./rendererArtifacts')>();
     return {
         ...actual,
+        systemRendererCandidates: vi.fn(() => []),
         // The real checksum/extraction need a 400MB release archive; what this
         // file pins is the staging dance around them.
         fileSha256: async () => actual.presentationRendererArtifact().sha256,
@@ -40,7 +41,7 @@ vi.mock('./rendererArtifacts', async importOriginal => {
 });
 
 const { ensurePresentationRendererInstalled, presentationRendererInstallRoot, resolvePresentationRenderer } = await import('./rendererInstall');
-const { presentationRendererArtifact, rendererPlatformDirName } = await import('./rendererArtifacts');
+const { presentationRendererArtifact, rendererPlatformDirName, systemRendererCandidates } = await import('./rendererArtifacts');
 
 const artifact = presentationRendererArtifact();
 const scratchRoots: string[] = [];
@@ -62,6 +63,7 @@ beforeEach(() => {
     downloads.length = 0;
     goneUrls.clear();
     extractions.length = 0;
+    vi.mocked(systemRendererCandidates).mockReturnValue([]);
     delete process.env.ALMA_PRESENTATION_RENDERER_PATH;
     fs.rmSync(presentationRendererInstallRoot(), { recursive: true, force: true });
 });
@@ -75,6 +77,12 @@ afterAll(() => {
 });
 
 describe('resolvePresentationRenderer', () => {
+    it('uses a system renderer without downloading an archive', async () => {
+        const system = stageExecutable(path.join(scratchRoot(), 'system', 'soffice'));
+        vi.mocked(systemRendererCandidates).mockReturnValue([system]);
+        await expect(resolvePresentationRenderer(scratchRoot())).resolves.toBe(system);
+        expect(downloads).toEqual([]);
+    });
     it('uses a still-bundled packaged runtime without downloading anything', async () => {
         const resources = scratchRoot();
         const bundled = stageExecutable(path.join(resources, 'libreoffice', artifact.executablePath));

@@ -1,7 +1,6 @@
 package winshell
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,7 +18,7 @@ func fakeFS(paths ...string) Exists {
 }
 
 func TestG292Resolve(t *testing.T) {
-	sep := string(os.PathListSeparator)
+	sep := ";" // PATH belongs to the Windows child, not the test host.
 	gitDir := filepath.Join("D:", "tools", "Git")
 	onPath := filepath.Join(gitDir, "cmd")
 	bash := filepath.Join(gitDir, "bin", "bash.exe")
@@ -67,7 +66,7 @@ func TestG292PrefAndPwsh(t *testing.T) {
 			t.Errorf("Pref(%v) = %q, want %q", v, got, want)
 		}
 	}
-	if !IsPwsh(filepath.Join("x", "PWSH.EXE")) || IsPwsh("powershell.exe") || IsPwsh(filepath.Join("x", "bash.exe")) {
+	if !IsPwsh(filepath.Join("x", "PWSH.EXE")) || !IsPwsh(`C:\Program Files\PowerShell\7\PWSH.EXE`) || IsPwsh("powershell.exe") || IsPwsh(filepath.Join("x", "bash.exe")) {
 		t.Error("IsPwsh")
 	}
 }
