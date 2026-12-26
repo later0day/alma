@@ -389,6 +389,7 @@ import { acpReplayBudgetBytes, acpReplayBudgetTokens, boundAcpReplayMessages } f
 import { extractTrailingAcpNotices, setAcpPendingNotices } from './acp-system-prompt';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { acpSummaryLanguageModelV3 } from './acp-summary-model';
+import { handoffGoTurn } from './go-turn-handoff';
 import { resolveAcpLaunch, buildAcpEnv, getAcpInstallHint, acpInitTimeoutMs, purgeAcpNpxCache, codexAcpAuthMethodId, isAgyCommand, isDshCommand, acpAgentKeyEnv, acpAuthMethodFor, withAcpUserEnv } from './acp-launch';
 import { AcpAgentSpawnError, acpErrorMessage, acpStartupFailureText, acpStreamError, watchAcpAgentExit } from './acp-startup-error';
 import { claudeCodeExecutableOverrides } from './acp-claude-executable';
@@ -14076,8 +14077,17 @@ Write it in the same language as the user's message (or the agent's reply if the
     private acpSummaryModel(provider: Provider, modelId: string, threadId: string, workspacePath?: string): LanguageModel {
         return acpSummaryLanguageModelV3(
             { provider: 'acp', modelId, threadId },
-            async sessionKey => (await this.getAIModel(provider, modelId, { threadId: sessionKey, workspacePath })) as unknown as LanguageModelV3,
-            sessionKey => acpSessionManager.cleanupLocalSessions(sessionKey)
+            async (sessionKey, requestThreadId) => {
+                const thread = databaseService.getThreadById(requestThreadId);
+                const workspaceId = thread?.enableArtifacts && thread.artifactWorkspaceId ? thread.artifactWorkspaceId : thread?.workspaceId;
+                const workspace = workspaceId ? databaseService.getWorkspaceById(workspaceId) : undefined;
+                const cwd = workspacePath || workspace?.path;
+                const build = () => this.getAIModel(provider, modelId, { threadId: sessionKey, requestThreadId, workspacePath: cwd });
+                // The session key is temporary; host and per-chat settings belong to the original chat.
+                return (await (cwd ? remoteHostService.runWithWorkspaceHost(cwd, workspace?.remoteHostId, build) : build())) as unknown as LanguageModelV3;
+            },
+            sessionKey => acpSessionManager.cleanupLocalSessions(sessionKey),
+            { abortSignal: this.activeGenerations.get(threadId)?.signal }
         ) as unknown as LanguageModel;
     }
 
@@ -14089,6 +14099,8 @@ Write it in the same language as the user's message (or the agent's reply if the
             withTools?: boolean;
             // ACP-specific options
             threadId?: string;
+            /** Original chat when an isolated ACP helper session owns the model. */
+            requestThreadId?: string;
             workspacePath?: string;
             /** Alma's reasoning level to push to an agent that advertises a thinking-depth option (undefined: leave the agent's own). */
             reasoningEffort?: string;
@@ -14500,7 +14512,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                 if (!options?.threadId) {
                     throw new Error('Thread ID is required for ACP provider');
                 }
-                const acpConfig = await this.buildAcpSessionConfig(provider, modelId, options.workspacePath, options.threadId);
+                const acpConfig = await this.buildAcpSessionConfig(provider, modelId, options.workspacePath, options.requestThreadId || options.threadId);
+                if (options.requestThreadId) acpConfig.requestThreadId = options.requestThreadId;
 
                 const acpProvider = await acpSessionManager.getOrCreateSession(options.threadId, provider.id, acpConfig);
                 // Key the agent's reported context window (usage_update.size) to the model the
@@ -22813,21 +22826,17 @@ Write it in the same language as the user's message (or the agent's reply if the
                 // (not adopted) falls through to the normal turn.
                 if (this.goTurnBridge && process.env.ALMA_GO_TURNS === '1' && this.goBridgeSockets.has(sourceClient)) {
                     const sendToGo = (msg: Record<string, unknown>) => {
-                        if (sourceClient.readyState !== WebSocket.OPEN) return;
+                        const socket = sourceClient.readyState === WebSocket.OPEN ? sourceClient : this.goPathSocket(threadId);
                         // B28: turn_run moves Go's registry (the owner): numbered.
                         // B29: with the generation id of prepareTurn's set, which Go
                         // has applied before it (same socket, in order) and checks.
                         if (msg.op === 'turn_run') {
-                            const gid = generationId(this.activeGenerations.get(threadId));
-                            // B31: on the generation whose set Go acked in begin.
-                            const ackedGid = this.genSetAckedGid.get(threadId);
-                            this.genSetAckedGid.delete(threadId);
-                            if (gid > 0 && ackedGid === gid) console.log(`[GenSet] thread ${threadId}: turn_run on acked gid ${gid}`);
-                            else if (gid > 0) console.warn(`[GenSet] WARN thread ${threadId}: turn_run on gid ${gid}, acked ${ackedGid ?? 'none'}`);
-                            else console.log(`[GenSet] thread ${threadId}: turn_run with no generation (stopped during prepare)`);
-                            return this.sendGoRegFrame(sourceClient, { ...msg, gid }, threadId);
+                            void this.handoffPreparedGoTurn(threadId, msg.turn as Record<string, unknown>, sourceClient).catch(error =>
+                                console.error('[GoTurn] Handoff cleanup failed:', error)
+                            );
+                            return;
                         }
-                        sourceClient.send(JSON.stringify({ type: '__alma_go', ...msg }));
+                        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: '__alma_go', ...msg }));
                     };
                     if (process.env.ALMA_CT_ROW_HOLD_MS && JSON.stringify(userMessage?.parts ?? []).includes('ct-hold-gen-set')) this.ctHoldGenSet.add(threadId);
                     const begun = await this.goTurnBridge.begin(threadId, model, userMessage ?? null, { ...turnOpts, goRowWrites: true }, {
@@ -22957,8 +22966,8 @@ Write it in the same language as the user's message (or the agent's reply if the
      * `threadId` (the frame's own when omitted) records which thread the frame
      * moves; a frame without one (a sync) moves every thread.
      */
-    private sendGoRegFrame(ws: WebSocket, msg: Record<string, unknown>, threadId?: string): void {
-        if (ws.readyState !== WebSocket.OPEN) return;
+    private sendGoRegFrame(ws: WebSocket, msg: Record<string, unknown>, threadId?: string): boolean {
+        if (ws.readyState !== WebSocket.OPEN) return false;
         const link = this.goRegLinks.get(ws);
         try {
             const tid = threadId ?? (typeof msg.threadId === 'string' ? msg.threadId : undefined);
@@ -22966,9 +22975,37 @@ Write it in the same language as the user's message (or the agent's reply if the
             // B31: a set Go has not acked yet is prepareTurn's placeholder window.
             if (link && seq && tid && msg.op === 'gen' && (msg.action === 'set' || msg.action === 'create') && typeof msg.gid === 'number') link.pendingSets.record(tid, msg.gid, seq);
             ws.send(JSON.stringify({ type: '__alma_go', ...msg, ...(seq ? { seq } : {}) }));
+            return true;
         } catch (err) {
             console.error(`[GoBridge] ${String(msg.op)} send failed:`, err);
+            return false;
         }
+    }
+
+    /** Prepare/compaction may outlive its bridge socket; never silently drop the runnable turn. */
+    private async handoffPreparedGoTurn(threadId: string, turn: Record<string, unknown>, source: WebSocket): Promise<void> {
+        const turnId = typeof turn.turnId === 'string' ? turn.turnId : '';
+        const bridge = this.goTurnBridge;
+        if (!bridge || !turnId) return;
+        await handoffGoTurn({
+            source,
+            current: () => this.goPathSocket(threadId),
+            ownsTurn: () => bridge.liveTurnId(threadId) === turnId,
+            send: socket => {
+                const gid = generationId(this.activeGenerations.get(threadId));
+                const ackedGid = this.genSetAckedGid.get(threadId);
+                this.genSetAckedGid.delete(threadId);
+                if (gid <= 0) return false;
+                if (ackedGid === gid) console.log(`[GenSet] thread ${threadId}: turn_run on acked gid ${gid}`);
+                else console.warn(`[GenSet] WARN thread ${threadId}: turn_run on gid ${gid}, acked ${ackedGid ?? 'none'}`);
+                return this.sendGoRegFrame(socket, { op: 'turn_run', turn, gid }, threadId);
+            },
+            fail: async error => {
+                if (bridge.liveTurnId(threadId) !== turnId) return;
+                console.warn(`[GoTurn] thread ${threadId}: prepared turn could not start: ${error.message}`);
+                await bridge.finish({ turnId, error: { name: 'GoTurnHandoffError', message: error.message } });
+            },
+        });
     }
 
     /**
@@ -29984,6 +30021,15 @@ ${memoryList}`;
                                 messageCount: messagesWithMemory.length,
                             });
 
+                            const cancelledCompaction = () => {
+                                if (!turn.abortController.signal.aborted) return false;
+                                const current = this.activeGenerations.get(threadId);
+                                if (!current || current === turn.abortController) {
+                                    this.broadcastThreadSync('context_compacted', { threadId, applied: false, reason: 'cancelled' });
+                                }
+                                return true;
+                            };
+
                             const targetTokenLimit = compactionTargetTokenLimit(
                                 contextWindow,
                                 fixedOverheadTokens,
@@ -30005,6 +30051,7 @@ ${memoryList}`;
                                     summaryAiModel
                                 );
                                 if (goResult !== undefined) {
+                                    if (cancelledCompaction()) return;
                                     compactionResult = goResult;
                                     if (compactionResult && compactionResult.success && compactionResult.compactedMessageCount > 0) {
                                         messagesWithMemory = compactionResult.compactedMessages;
@@ -30023,6 +30070,8 @@ ${memoryList}`;
                                         },
                                         archiveThreadId: threadId,
                                     });
+
+                                    if (cancelledCompaction()) return;
 
                                     if (compactionResult.success && compactionResult.compactedMessageCount > 0) {
                                         const savedTokens = compactionResult.originalTokenCount - compactionResult.compactedTokenCount;
@@ -30063,6 +30112,7 @@ ${memoryList}`;
                                     }
                                 }
                             } catch (compactError) {
+                                if (cancelledCompaction()) return;
                                 console.error('[AutoCompact] Compaction failed, using fallback:', compactError);
                                 // Use fallback: simple message truncation. Keep the configured recent
                                 // turns when they fit the target (a summary-model hiccup should not cut

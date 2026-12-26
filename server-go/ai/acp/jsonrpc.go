@@ -374,6 +374,12 @@ func (c *Connection) write(msg *jsjson.Object) error {
 func (c *Connection) SendRequest(ctx context.Context, method string, params any) (any, error) {
 	ch := make(chan rpcResult, 1)
 	c.mu.Lock()
+	// receive cancels this context before detaching pending. Done closes only
+	// after its old callers have been notified; registering in that gap hangs.
+	if c.ctx.Err() != nil {
+		c.mu.Unlock()
+		return nil, ErrConnectionClosed
+	}
 	select {
 	case <-c.done:
 		c.mu.Unlock()
