@@ -1,0 +1,160 @@
+name: Linux macOS Build Probe
+
+# An opt-in experiment. Existing Mac regression gates keep running separately.
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/linux-macos-action]
+    paths:
+      - .github/workflows/linux-macos-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-macos-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DO_NOT_TRACK: '1'
+  DISABLE_TELEMETRY: '1'
+  DISABLE_ERROR_REPORTING: '1'
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+  OTEL_SDK_DISABLED: 'true'
+
+jobs:
+  go-macos:
+    name: Go macOS ${{ matrix.arch }} on Linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: |
+            desktop-native/go.sum
+            server-go/go.sum
+      - name: Prepare Linux signing and packaging tools
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          # Both production Go programs use purego, so no Apple SDK is needed.
+          skip-sdk: 'true'
+      - name: Compile the actual native app and Go backend
+        env:
+          GOOS: darwin
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/probe/resources/alma-server/go
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          (cd desktop-native && go build -trimpath -tags mygo_noinspector \
+            -ldflags '-s -w -macos=12.0 -X github.com/egoist/mygo.production=1' \
+            -o ../build/probe/AlmaLinuxProbe .)
+          (cd server-go && go build -trimpath \
+            -ldflags "-s -w -macos=12.0 -X main.buildVersion=$version" \
+            -o ../build/probe/resources/alma-server/go/alma-server ./cmd/alma-server)
+          file build/probe/AlmaLinuxProbe build/probe/resources/alma-server/go/alma-server
+          echo "PROBE_VERSION=$version" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json, os, pathlib
+          pathlib.Path('build/probe/resources/probe.json').write_text(json.dumps({
+              'source': os.environ['GITHUB_SHA'], 'target': 'darwin/' + os.environ['GOARCH'],
+              'scope': 'Native UI and Go backend only. Excludes the Node runtime/modules and Swift helpers.',
+              'releasePackage': False,
+          }, indent=2))
+          PY
+      - name: Sign ad hoc and create the app archive and disk image on Linux
+        id: package
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          app-name: AlmaLinuxProbe
+          bundle-id: dev.alma.ci.linux-probe
+          version: ${{ env.PROBE_VERSION }}
+          min-macos-version: '12.0'
+          arm64-binary: ${{ matrix.arch == 'arm64' && 'build/probe/AlmaLinuxProbe' || '' }}
+          x64-binary: ${{ matrix.arch == 'amd64' && 'build/probe/AlmaLinuxProbe' || '' }}
+          resources-dir: build/probe/resources
+          out-dir: build/probe/package
+          archive-format: tar.gz
+          build-dmg: 'true'
+          strip-symbols: 'false'
+          codesign-identity: adhoc
+          notarize: 'false'
+          verify: 'true'
+      - name: Record checksums and scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, pathlib
+          root = pathlib.Path('build/probe/package')
+          files = sorted([*root.rglob('*.tar.gz'), *root.rglob('*.dmg')])
+          assert sum(p.name.endswith('.tar.gz') for p in files) == 1, files
+          assert sum(p.suffix == '.dmg' for p in files) == 1, files
+          pathlib.Path('build/probe/SHA256SUMS').write_text(''.join(
+              hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + str(p) + '\n' for p in files))
+          PY
+          cat build/probe/SHA256SUMS
+          printf '%s\n' 'Built the real Go UI and backend on ARM64 Linux; macOS runtime acceptance is separate.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alma-linux-macos-${{ matrix.arch }}
+          path: |
+            build/probe/package/**/*.tar.gz
+            build/probe/package/**/*.dmg
+            build/probe/SHA256SUMS
+            build/probe/resources/probe.json
+          if-no-files-found: error
+          retention-days: 7
+
+  xcode-helper:
+    name: Real Swift helper through iDroid Xcode
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run Xcode and compile Alma's calendar helper
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          prepare-swiftpm: 'false'
+          toolchain-sha256: c04a30720cd197c880d288b67346fccc023b634e8106d0053c4f115c22db745d
+          toolchain-extras-asset: ''
+          timeout: '900'
+          command: |
+            set -eu
+            mkdir -p /work/workspace/build/xcode-probe
+            xcodebuild -version | tee /work/workspace/build/xcode-probe/xcode-version.txt
+            xcrun --sdk macosx --show-sdk-version
+            xcrun --sdk macosx swiftc \
+              /work/workspace/caltool/src/main.swift /work/workspace/caltool/src/days.swift \
+              -framework EventKit -target arm64-apple-macosx12.0 -O \
+              -o /work/workspace/build/xcode-probe/CalTool
+      - name: Verify the produced helper format
+        run: |
+          test -s build/xcode-probe/CalTool
+          file build/xcode-probe/CalTool | tee build/xcode-probe/binary-format.txt
+          file build/xcode-probe/CalTool | grep -q 'Mach-O.*arm64'
+          sha256sum build/xcode-probe/CalTool > build/xcode-probe/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alma-linux-xcode-helper
+          path: build/xcode-probe/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Unmount the guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
