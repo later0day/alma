@@ -6,13 +6,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const native = process.platform === 'darwin' && process.arch === 'arm64';
+const native = process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64');
 describe.skipIf(!native)('actual bundled RTK POSIX shell execution (Mac only)', () => {
     it('executes the actual vendor binary through a Resources path with spaces and an apostrophe, retaining env assignment and isolated tracking', async () => {
         const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'alma-rtk-shell-fixture-'));
         const resourceDir = path.join(directory, "Self App's resources");
-        const binary = path.resolve('vendor/rtk/darwin-arm64/rtk');
+        const binary = path.resolve(`vendor/rtk/darwin-${process.arch}/rtk`);
         try {
             expect(fs.existsSync(binary), 'The actual bundled vendor binary must be present; absence is not a pass.').toBe(true);
             fs.mkdirSync(path.join(resourceDir, 'rtk'), { recursive: true });

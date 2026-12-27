@@ -26,3 +26,30 @@ through GitHub's actual run and job results. Local test reports and an
 empty run list are not evidence that remote CI passed. No release,
 website deployment, credential changes or application restart is part of
 this trigger repair.
+
+## Hosted macOS capacity follow-up
+
+The first real runs could not acquire ARM64 macOS runners. GitHub's check
+annotations reported that no hosted runner was acquired after multiple
+attempts and warned of macOS ARM64 capacity constraints. The affected jobs
+had no runner and no executed steps. Retrying only unsuccessful jobs kept
+Android's result and let Native-runtime pass on ARM64 in both branches;
+the remaining dev macOS jobs were again canceled before execution.
+
+The default now uses the standard macOS 15 Intel runner, another supported
+target of the existing desktop packaging. A manual choice retains the
+macOS 15 ARM64 runner. The four job names, test commands, assertions, time
+limits, read-only permissions and branch concurrency remain intact. The
+OS version stays pinned; the default CPU architecture is explicitly x64.
+See GitHub's [standard runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+The RTK real-shell fixture previously ran only on ARM64 and hard-coded its
+vendor path. It now runs on either supported macOS architecture and picks
+the pinned native binary using process.arch. Both archives are already
+provided by download-rtk. The actual execution, quoting, environment,
+tracking and required-vendor assertions remain, so Intel also executes this
+regression rather than skipping it. No production runtime is changed.
+
+Local ARM64 checks and the new branches' actual Intel CI results are
+recorded independently. ARM64's earlier capacity cancellations remain in
+the run history; only the latest verified commit/run establishes a pass.
