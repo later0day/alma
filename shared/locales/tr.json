@@ -7455,6 +7455,7 @@
       "sessionShared": "Bu klasördeki başka bir {{name}} sekmesi, {{panes}}, aynı oturumu ({{thread}}) başlatmış olabilir, bu yüzden Alma hangi panele ait olduğunu tahmin etmeyecektir. Bu panele bir mesaj gönderin veya diğer sekmeyi kapatın ve Alma yanıt veren oturumu seçecektir.",
       "sessionNotStarted": "Bu panel açıldıktan sonra bu klasörde hiçbir {{name}} oturumu başlamadı.",
       "sessionUnknownAgent": "Alma bu panelin hangi {{name}} oturumunda olduğunu henüz söyleyemiyor.",
+      "sessionNotSaved": "Bu {{name}} --no-session ile başlatıldı; konuşmayı kaydetmediği için burada gösterilecek bir şey yok. Ekran görünümünü kullanın.",
       "sessionPane": "Panel {{pane}}",
       "sessionLookedIn": "{{dirs}}'de arandı",
       "commandOnTerminal": "Terminalde gösteriliyor",

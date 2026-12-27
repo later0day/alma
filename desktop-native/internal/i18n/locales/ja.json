@@ -7430,6 +7430,7 @@
             "sessionShared": "同じフォルダにある別の {{name}} タブ（{{panes}}）もこのセッション（{{thread}}）を開始した可能性があるため、Alma はどのペインのものかを推測しません。このペインでメッセージを送るか、もう一方のタブを閉じると、応答したセッションを Alma が認識します。",
             "sessionNotStarted": "このペインを開いてから、このフォルダで新しい {{name}} セッションはまだ始まっていません。",
             "sessionUnknownAgent": "このペインの {{name}} セッションをまだ特定できません。",
+            "sessionNotSaved": "この {{name}} は --no-session で起動されていて会話を保存しないため、ここには表示できません。画面表示を使ってください。",
             "sessionPane": "ペイン {{pane}}",
             "sessionLookedIn": "検索した場所：{{dirs}}",
             "commandOnTerminal": "ターミナルに表示されました",

@@ -890,6 +890,9 @@ func (s *Server) turnToolsRequest(id string, in, out *jsonx.Object) {
 		// G7 (d) step 1: a hand-picked list goes through gateChosenTools
 		// after the keys (turn-tool-set.ts); Compose runs it.
 		q.ActiveTools, q.ActiveToolsWhy, q.Chosen = turnprep.ActiveToolsAnswer(out.Val("keys")), "", nil
+		if q.LaterTools = turnprep.LaterToolsAnswer(out.Val("keys")); lead || isChosen {
+			q.LaterTools = nil // the gate decides these turns' tools
+		}
 		if isChosen && res != nil {
 			q.Chosen, q.ActiveToolsWhy = chosenGateInputs(in, res, chosen)
 			if q.ActiveToolsWhy != "" {

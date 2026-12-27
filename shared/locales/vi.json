@@ -7408,6 +7408,7 @@
             "sessionShared": "Một thẻ {{name}} khác trong thư mục này, {{panes}}, có thể đã bắt đầu cùng một phiên ({{thread}}), nên Alma không đoán xem phiên thuộc ngăn nào. Hãy gửi tin nhắn trong ngăn này hoặc đóng thẻ kia, và Alma sẽ nhận phiên phản hồi.",
             "sessionNotStarted": "Chưa có phiên {{name}} nào trong thư mục này được bắt đầu kể từ khi ngăn này mở.",
             "sessionUnknownAgent": "Alma chưa xác định được ngăn này đang ở phiên {{name}} nào.",
+            "sessionNotSaved": "{{name}} này được khởi động với --no-session nên không lưu cuộc trò chuyện, không có gì để hiển thị ở đây. Hãy dùng chế độ xem màn hình thay thế.",
             "sessionPane": "Ngăn {{pane}}",
             "sessionLookedIn": "Đã tìm trong {{dirs}}",
             "commandOnTerminal": "Hiển thị trên terminal",

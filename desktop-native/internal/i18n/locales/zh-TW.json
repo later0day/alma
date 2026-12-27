@@ -7359,6 +7359,7 @@
             "sessionShared": "同一資料夾裡另一個 {{name}} 分頁（{{panes}}）也可能開啟了這個工作階段（{{thread}}），Alma 不會去猜它屬於哪個窗格。在這個窗格裡發則訊息，或關掉另一個分頁，Alma 就會認出回應的那個工作階段。",
             "sessionNotStarted": "這個窗格開啟之後，這個資料夾裡還沒有新的 {{name}} 工作階段。",
             "sessionUnknownAgent": "Alma 還無法確定這個窗格是哪個 {{name}} 工作階段。",
+            "sessionNotSaved": "這個 {{name}} 是用 --no-session 啟動的，不會儲存對話，這裡沒有內容可顯示，請使用螢幕檢視。",
             "sessionPane": "窗格 {{pane}}",
             "sessionLookedIn": "查詢位置：{{dirs}}",
             "commandOnTerminal": "已顯示在終端裡",

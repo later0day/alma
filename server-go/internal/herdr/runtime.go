@@ -36,6 +36,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/gitprefs"
 	"github.com/yetone/alma/server-go/internal/herdrtranscript"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/macproc"
 )
 
 // RuntimeOptions are the HerdrOptions the runtime uses so far, and what a
@@ -993,7 +994,7 @@ func (r *Runtime) paneMesh(id string) (core, key string, own, ok bool) {
 // terminal for one with no agent, so agy, Claude Code and Codex all showed
 // as plain terminals once herdr ran on Go (Discord: Dawson).
 func coreSourceOptions(home, dataDir, goos string) CoreSourceOptions {
-	return CoreSourceOptions{Home: home, MirrorDir: filepath.Join(dataDir, "machines"), Windows: goos == "windows"}
+	return CoreSourceOptions{Home: home, MirrorDir: filepath.Join(dataDir, "machines"), Windows: goos == "windows", ProcessEnv: macproc.Env}
 }
 
 // agyLook is AgySessions' look with herdr-core's agy processes, as Node's

@@ -2478,7 +2478,7 @@ func New(cfg Config) *Server {
 					}
 					out := make([]memories.TurnMessage, len(eff))
 					for i, m := range eff {
-						out[i] = memories.TurnMessage{Role: m.Role, ID: m.ID, Parts: m.Parts, Summary: m.Summary, SentAt: m.SentAt, Zone: m.Zone}
+						out[i] = memories.TurnMessage{Role: m.Role, ID: m.ID, Parts: m.Parts, Summary: m.Summary, SentAt: m.SentAt, Zone: m.Zone, Others: m.Others}
 					}
 					return out, nil
 				},

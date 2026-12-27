@@ -7479,6 +7479,7 @@
             "sessionShared": "同一文件夹里另一个 {{name}} 标签页（{{panes}}）也可能开启了这个会话（{{thread}}），Alma 不会去猜它属于哪个窗格。在这个窗格里发条消息，或关掉另一个标签页，Alma 就会认出回应的那个会话。",
             "sessionNotStarted": "这个窗格打开之后，这个文件夹里还没有新的 {{name}} 会话。",
             "sessionUnknownAgent": "Alma 还无法确定这个窗格是哪个 {{name}} 会话。",
+            "sessionNotSaved": "这个 {{name}} 是用 --no-session 启动的，不保存对话，这里没有内容可显示，请使用屏幕视图。",
             "sessionPane": "窗格 {{pane}}",
             "sessionLookedIn": "查找位置：{{dirs}}",
             "commandOnTerminal": "已显示在终端里",

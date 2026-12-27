@@ -7494,6 +7494,7 @@
             "sessionShared": "Another {{name}} tab in this folder, {{panes}}, could have started the same session ({{thread}}), so Alma won't guess which pane it belongs to. Send a message in this pane, or close the other tab, and Alma will pick up the session that answers.",
             "sessionNotStarted": "No {{name}} session in this folder has started since this pane opened.",
             "sessionUnknownAgent": "Alma can't tell which {{name}} session this pane is in yet.",
+            "sessionNotSaved": "This {{name}} was started with --no-session, so it saves no conversation to show here. Use the screen view instead.",
             "sessionPane": "Pane {{pane}}",
             "sessionLookedIn": "Looked in {{dirs}}",
             "commandOnTerminal": "Shown on the terminal",
