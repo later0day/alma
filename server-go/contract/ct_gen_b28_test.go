@@ -115,11 +115,11 @@ func TestCtGenB28Close(t *testing.T) {
 }
 
 // TestCtGenB28Stop: a stop sent while Go's claim holds a send's thread (the
-// user row held, the turn not registered yet). Go forwards it (no Go turn to
-// serve it on); Node's stopGeneration reads Go's registry — idle, one claim —
-// and takes the reset path; the send's turn then runs to its end.
+// user row held, the turn not registered yet). The same client's ordered
+// stop must stop that prepared turn once it starts, rather than reset idle
+// state and let the turn run on. Non-Go modes retain their idle-reset path.
 func TestCtGenB28Stop(t *testing.T) {
-	c, llm, model, ws, _ := b28Setup(t)
+	c, llm, model, ws, r := b28Setup(t)
 	llm.On(tfStream("ct-b28-stop"), mockllm.Reply{Text: "stop window reply"})
 	tid := str(ctThread(t, c, map[string]any{"model": model})["id"])
 	from := b25LogLen(t)
@@ -130,13 +130,25 @@ func TestCtGenB28Stop(t *testing.T) {
 			return b27Count(t, from, "[msgtree] thread "+tid+": test hold ") > 0
 		})
 	}
-	tfSend(ws, "stop_generation", map[string]any{"threadId": tid})
-	b28Read(t, from, "stop", tid, "go idle, 1 claim(s), node idle")
+	smark := tfSend(ws, "stop_generation", map[string]any{"threadId": tid})
 	if b24Turns() {
-		ws.waitFor(mark, 30*time.Second, "generation_completed", func(m map[string]any) bool {
-			return m["type"] == "generation_completed" && dig(m, "data", "threadId") == tid
-		})
-		b27Lines(t, from, 1, "[Stop] No active generation for thread "+tid)
+		r.settleStopped(smark, tid)
+		ids, rows := tfRows(t, c, tid)
+		if len(ids) != 1 || dig(rows[ids[0]], "message", "role") != "user" {
+			t.Fatal("a stop before the turn started lost the user row or wrote an unwanted reply", rows)
+		}
+		for _, request := range llm.Requests() {
+			if request.IsGeneration() && strings.Contains(request.LastUserText(), "ct-b28-stop") {
+				t.Fatal("the stopped preparation still called the model")
+			}
+		}
+		for _, frame := range ws.since(mark) {
+			if frame["type"] == "generation_completed" && dig(frame, "data", "threadId") == tid {
+				t.Fatal("the ordered stop let its prepared turn complete")
+			}
+		}
+	} else {
+		b28Read(t, from, "stop", tid, "go idle, 1 claim(s), node idle")
 	}
 	tfIdle(t, c, tid)
 	b28Clean(t)

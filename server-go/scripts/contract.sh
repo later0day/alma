@@ -134,7 +134,7 @@ if [ "$mode" != node ]; then
 fi
 t1=$(date +%s)
 
-sandbox=$(mktemp -d)
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/alma-contract.XXXXXXXX")
 # ptc-stats.json (electron/tools/ptcStats.ts) lives in the platform data dir
 # under HOME, not ALMA_DATA_DIR. Seed one before boot, so both servers read
 # the same file (Node caches it on first load): TestCtPTCStatsSeeded.

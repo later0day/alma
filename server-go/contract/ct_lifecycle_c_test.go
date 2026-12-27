@@ -12,9 +12,8 @@ import (
 
 // Lifecycle slice C (PLAN.md "Lifecycle slicing"): the finalize window of a
 // Go turn is Go's. Every stop of a live Go turn asks Go first (the stop
-// gate); one in the window waits for the finish and lands as the idle reset,
-// one before it claims the turn. One golden, recorded in node mode before
-// the slice: a user stop in the finalize window.
+// gate); one in the window waits for the finish and is consumed as stale,
+// one before it claims the turn. A late stop never resets its successor.
 
 func lifecycleCInGo() bool {
 	return b24Turns() && os.Getenv("ALMA_NODE_TURN_FINALIZE_WINDOW") != "1" && os.Getenv("ALMA_NODE_TURN_FINALIZE") != "1"
@@ -24,8 +23,8 @@ func lifecycleCInGo() bool {
 // stop lands while the turn is in its finalize window (go mode: the window
 // held, "ct-hold-finalize"; the other modes send it once the turn completed,
 // which is what the window makes of it). The turn completes untouched — its
-// row done, generation_completed, no generation_stopped — and the stop is
-// the idle reset after it. With the slice on, Go's stop gate waited for the
+// row done, generation_completed, no generation_stopped — and a scoped stop
+// is consumed after it. With the slice on, Go's stop gate waited for the
 // window, Go wrote the finalize from the begin's ingredients (no
 // /turn/finalize), and nothing released a stop by the 15 s bound.
 func TestCtLifecycleStopInFinalize(t *testing.T) {
@@ -77,6 +76,18 @@ func TestCtLifecycleStopInFinalize(t *testing.T) {
 		}
 	}
 	b31NoWarn(t, from, tid)
-	goldenCompare(t, "lifecycle-stop-finalize.golden.txt", r.lines)
+	golden := "lifecycle-stop-finalize.golden.txt"
+	if held {
+		// This stop targeted the generation that just completed, so it may
+		// neither cancel nor reset a later one. Keep the Node-mode golden.
+		b27Lines(t, from, 1, "[stop-origin]", `"stage":"stale-ignored"`, `"threadId":"`+tid+`"`)
+		for _, frame := range ws.since(smark) {
+			if frame["type"] == "generation_stopped" && dig(frame, "data", "threadId") == tid || frame["type"] == "thread_generating" && dig(frame, "data", "id") == tid && dig(frame, "data", "reason") == "reset" {
+				t.Fatal("a stop that outlived its generation reset the thread")
+			}
+		}
+		golden = "lifecycle-stop-finalize-scoped.golden.txt"
+	}
+	goldenCompare(t, golden, r.lines)
 	b28Clean(t)
 }

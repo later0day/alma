@@ -41,6 +41,17 @@ mutex, including halt and member objects. Production stop synchronization
 and all stop/resume assertions are retained; repeat the race suite rather
 than suppressing the detector.
 
+Expanded real Go/Node contracts exposed old stop expectations as well:
+an ordered stop during preparation now stops that turn, and a scoped stop
+whose finalize window ends is consumed instead of issuing an idle reset.
+The contracts assert the retained user row, no provider request after a
+preparation stop, and no unwanted completion or reset. A separate, reviewed
+scoped-stop golden retains the original
+Node-mode golden. No production fence is removed to match an old fixture.
+The contract launcher also passes an explicit temporary directory template,
+so its sandbox HOME stays under the runner's TMPDIR and the compaction
+tests execute rather than being skipped by the home-directory safety guard.
+
 ## Validation and installation
 
 Use an isolated worktree and test data directories. Run strict TypeScript,
