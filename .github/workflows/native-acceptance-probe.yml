@@ -1,0 +1,53 @@
+name: Native arm64 acceptance pool probe
+
+on:
+  push:
+    branches: [experiment/native-acceptance-52154064102]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  accept:
+    name: Accept original arm64 artifact on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, xcode-27]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e682440b73acd0603c3390b11e47a132ea5697de
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-full-arm64
+          run-id: 52154064102
+          github-token: ${{ github.token }}
+          path: build/accept
+      - name: Verify the unchanged Linux artifact on a real Apple Silicon runner
+        env:
+          TARGET_ARCH: arm64
+          DO_NOT_TRACK: '1'
+          DISABLE_TELEMETRY: '1'
+          DISABLE_ERROR_REPORTING: '1'
+          OTEL_SDK_DISABLED: 'true'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: env GITHUB_SHA=e682440b73acd0603c3390b11e47a132ea5697de python3 scripts/ci/accept-macos-package.py build/accept
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-arm64-acceptance-${{ matrix.runner }}
+          path: |
+            build/accept/acceptance/checks.json
+            build/accept/acceptance/summary.json
+            build/accept/acceptance/failure.json
+            build/accept/acceptance/selftest-*/report.json
+            build/accept/acceptance/selftest-*/server.log
+          if-no-files-found: error
+          retention-days: 7
