@@ -296,6 +296,8 @@
         "windowTitleNeedsInput": "Needs input",
         "settled": "Marked as Done",
         "unsettled": "Moved back to {{status}}",
+        "waitingForCredentialStore": "Waiting for system credential-store authorization",
+        "credentialStoreAuthorizationHint": "Allow Alma to access the system credential store in the system prompt. Startup continues automatically when access is granted.",
         "serverDidNotStart": "The Alma server didn't start",
         "serverStarting": "Starting the Alma server…",
         "serverNotAnswering": "The Alma server isn't answering",

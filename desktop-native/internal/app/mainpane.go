@@ -41,7 +41,7 @@ func (a *App) main(c *ui.Context, p *theme.Palette) {
 		// tangcuyu, over the relay).
 		defer a.ux4ConnBanner(c, p)
 		a.topBar(c, p)
-		if a.backendErr != "" || a.bkStuck() {
+		if a.backendErr != "" || a.bkCredentialWait.Load() || a.bkStuck() {
 			a.bkPanel(c, p) // bk_wait.go: Retry, Open Log Folder
 			return
 		}

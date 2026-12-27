@@ -34,6 +34,26 @@ func harnessPort(t *testing.T, base string) int {
 	return p
 }
 
+func TestSettingsDaemonKeyFailureKeepsOwnedServer(t *testing.T) {
+	a := New()
+	t.Cleanup(a.Close)
+	owned := &sidecar.Server{Owned: true, Port: 23101}
+	var holder atomic.Pointer[sidecar.Server]
+	holder.Store(owned)
+	denied := errors.New("credential-store authorization refused")
+	ops := daemonController{
+		ensureSafeStorageKey: func() error { return denied },
+		appVersion: func() string {
+			t.Fatal("handoff continued after key preparation failed")
+			return ""
+		},
+	}
+	err := a.daemonEnableHandoff(ops, &holder, owned.Port, "http://127.0.0.1:23101")
+	if !errors.Is(err, denied) || holder.Load() != owned {
+		t.Fatalf("key failure did not preserve the owned server: %v", err)
+	}
+}
+
 func TestSettingsDaemonSearchAndRow(t *testing.T) {
 	stubDaemonOps(t, daemonController{
 		supported:   func() bool { return true },
@@ -108,9 +128,9 @@ func TestSettingsDaemonToggleOnAndOffHandoff(t *testing.T) {
 			}
 		},
 		checkAvailable: func() error { return nil },
-		ensureSafeStorageKey: func() []string {
+		ensureSafeStorageKey: func() error {
 			keyEnsured.Add(1)
-			return []string{"ALMA_SAFE_STORAGE_KEY=mock"}
+			return nil
 		},
 		appVersion:      func() string { return "0.4.2752" },
 		keychainService: func() string { return "com.yetone.alma" },
@@ -212,7 +232,7 @@ func TestSettingsDaemonEnableRollbackOnFailure(t *testing.T) {
 		managerName:          func() string { return "launchd" },
 		status:               func() daemon.Info { return daemon.Info{Supported: true, Platform: "launchd"} },
 		checkAvailable:       func() error { return nil },
-		ensureSafeStorageKey: func() []string { return nil },
+		ensureSafeStorageKey: func() error { return nil },
 		appVersion:           func() string { return "0.4.2752" },
 		keychainService:      func() string { return "com.yetone.alma" },
 		buildSpec: func(p int, appVersion, keychainService string) (daemon.Spec, error) {

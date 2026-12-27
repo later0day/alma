@@ -296,6 +296,8 @@
         "windowTitleNeedsInput": "入力待ち",
         "settled": "完了にしました",
         "unsettled": "{{status}} に戻しました",
+        "waitingForCredentialStore": "システムの認証情報ストアの許可を待っています",
+        "credentialStoreAuthorizationHint": "システムの確認画面で Alma にキーチェーンまたは認証情報ストアへのアクセスを許可してください。許可されると起動が自動的に続行されます。",
         "serverDidNotStart": "Alma サーバーを起動できませんでした",
         "serverStarting": "Alma サーバーを起動中…",
         "serverNotAnswering": "Alma サーバーが応答しません",

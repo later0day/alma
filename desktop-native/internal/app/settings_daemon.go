@@ -89,7 +89,7 @@ type daemonController struct {
 	waitPortFree         func(port int, d time.Duration) bool
 	waitDaemonHealthy    func(ctx context.Context, base, wantVersion string) (sidecar.HealthInfo, bool)
 	startOwned           func(ctx context.Context, port int, onSpawn func(*sidecar.Server)) (*sidecar.Server, error)
-	ensureSafeStorageKey func() []string
+	ensureSafeStorageKey func() error
 	appVersion           func() string
 	keychainService      func() string
 	handoffTimeout       time.Duration
@@ -115,19 +115,24 @@ var daemonOps = daemonController{
 	},
 	startOwned: func(ctx context.Context, port int, onSpawn func(*sidecar.Server)) (*sidecar.Server, error) {
 		return sidecar.StartWith(ctx, sidecar.Options{
-			Port:            port,
-			Attach:          true,
-			Output:          Fa6LogOutput(),
-			Env:             SafeStorageEnv(),
+			Port:   port,
+			Attach: true,
+			Output: Fa6LogOutput(),
+			EnvLater: func(ctx context.Context) ([]string, error) {
+				return SafeStorageEnv(ctx, nil)
+			},
 			AppVersion:      gb1AppVersion(),
 			KeychainService: sidecar.DetectKeychainService(),
 			OnSpawn:         onSpawn,
 		})
 	},
-	ensureSafeStorageKey: SafeStorageEnv,
-	appVersion:           gb1AppVersion,
-	keychainService:      sidecar.DetectKeychainService,
-	handoffTimeout:       35 * time.Second,
+	ensureSafeStorageKey: func() error {
+		_, err := SafeStorageEnv(context.Background(), nil)
+		return err
+	},
+	appVersion:      gb1AppVersion,
+	keychainService: sidecar.DetectKeychainService,
+	handoffTimeout:  35 * time.Second,
 }
 
 // daemonRowShown reports whether the Background Daemon setting should be drawn
@@ -319,7 +324,9 @@ func (a *App) daemonSetEnabled(enable bool) {
 func (a *App) daemonEnableHandoff(ops daemonController, holder *atomic.Pointer[sidecar.Server], port int, prevBase string) error {
 	// Ensure the safe-storage key exists in the OS credential store before the
 	// standalone daemon boots and looks it up.
-	_ = ops.ensureSafeStorageKey()
+	if err := ops.ensureSafeStorageKey(); err != nil {
+		return fmt.Errorf("prepare daemon encryption key: %w", err)
+	}
 
 	appVer := ops.appVersion()
 	spec, err := ops.buildSpec(port, appVer, ops.keychainService())

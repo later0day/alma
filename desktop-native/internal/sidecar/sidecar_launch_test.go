@@ -3,6 +3,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -188,9 +189,58 @@ func TestStartWithoutAttach(t *testing.T) {
 		t.Fatalf("server did not get the data dir: %s", b.String())
 	}
 	// Attach finds the running one instead of starting another.
-	s2, err := StartWith(context.Background(), Options{Port: port, Attach: true})
+	lookup := false
+	s2, err := StartWith(context.Background(), Options{Port: port, Attach: true, EnvLater: func(context.Context) ([]string, error) {
+		lookup = true
+		return nil, errors.New("an attached server should not read the credential store")
+	}})
 	if err != nil || s2.Owned {
 		t.Fatalf("attach: %+v %v", s2, err)
+	}
+	if lookup {
+		t.Fatal("healthy attachment read the credential store")
+	}
+}
+
+func TestCredentialPreparationFailureNeverSpawnsServer(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALMA_SERVER_CMD", exe)
+	t.Setenv("ALMA_FA6_NO_FIXPATH", "1")
+	for _, mode := range []string{"refused", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			denied := errors.New("credential-store authorization refused")
+			want := denied
+			if mode == "cancelled" {
+				want = context.Canceled
+			}
+			port := freePort(t)
+			spawned := false
+			s, err := StartWith(ctx, Options{
+				Port: port, DataDir: t.TempDir(), Env: []string{"SIDECAR_FAKE_SERVER=1"},
+				EnvLater: func(got context.Context) ([]string, error) {
+					if got != ctx {
+						t.Fatal("startup context was not passed to the credential read")
+					}
+					if mode == "cancelled" {
+						cancel()
+						return []string{"ALMA_SAFE_STORAGE_KEY=late"}, nil
+					}
+					return nil, denied
+				},
+				OnSpawn: func(*Server) { spawned = true },
+			})
+			if s != nil {
+				defer s.Stop()
+			}
+			if !errors.Is(err, want) || s != nil || spawned || fa6Held(port) {
+				t.Fatalf("failed credential preparation started a server: err=%v spawned=%v", err, spawned)
+			}
+		})
 	}
 }
 

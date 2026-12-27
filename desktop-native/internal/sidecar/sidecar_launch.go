@@ -1,6 +1,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -21,10 +22,11 @@ type Options struct {
 	// Env is added to the server's environment, after everything else.
 	Env []string
 	// EnvLater, when set, is called once a server is to be started, and
-	// what it returns is added after Env: a slow lookup (the keychain)
-	// runs while StartWith looks for a running server and the login
-	// shell's PATH, not before.
-	EnvLater func() []string
+	// what it returns is added after Env. It is skipped when attaching
+	// to an already healthy server, and runs before an owned process starts.
+	// An error aborts startup before spawning a server. A cancelled lookup
+	// must not silently turn an encrypted desktop into a keyless server.
+	EnvLater func(context.Context) ([]string, error)
 	// Output takes the server's stdout and stderr (default: os.Stderr).
 	Output io.Writer
 	// OnSpawn is told of the server as soon as it is started, before it

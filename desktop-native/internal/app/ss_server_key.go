@@ -1,9 +1,11 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"time"
@@ -29,8 +31,8 @@ const (
 	// ssElectronCBCKeyEnv is SAFE_STORAGE_ELECTRON_CBC_KEY_ENV: macOS
 	// Electron Alma's 16-byte safeStorage key (x3SafeStorageCBCKey).
 	ssElectronCBCKeyEnv = "ALMA_SAFE_STORAGE_ELECTRON_CBC_KEY"
-	// ssKeyWait bounds the credential store: a Secret Service that never
-	// answers must not hold the server back.
+	// ssKeyWait is when an interactive credential-store read explains its
+	// wait. It is not permission to start the server without its key.
 	ssKeyWait = 8 * time.Second
 )
 
@@ -44,7 +46,17 @@ type ssSecretStore interface {
 // found" makes a new one: any other failure (a locked or missing store)
 // returns the error, so an existing key is never replaced.
 func ssServerKey(store ssSecretStore) ([]byte, error) {
+	return ssServerKeyContext(context.Background(), store)
+}
+
+func ssServerKeyContext(ctx context.Context, store ssSecretStore) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	b, err := store.Get(ssServerKeySecret)
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, cerr
+	}
 	if err == nil {
 		key, derr := base64.StdEncoding.DecodeString(string(b))
 		if derr != nil || len(key) != 32 {
@@ -57,6 +69,9 @@ func ssServerKey(store ssSecretStore) ([]byte, error) {
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := store.Set(ssServerKeySecret, []byte(base64.StdEncoding.EncodeToString(key))); err != nil {
@@ -80,47 +95,119 @@ func ssEnv(key, electronKey []byte, cbcKey ...[]byte) []string {
 	return env
 }
 
-// SafeStorageEnv is what main.go adds to the server's environment: the
-// server's key, and on Windows Electron Alma's safeStorage key, so secrets
-// Electron sealed still open. Never blocks longer than ssKeyWait.
-func SafeStorageEnv() []string {
+// SafeStorageEnv reads the keys before an owned server starts. An OS prompt
+// may take longer than eight seconds: report the wait, then use its result
+// rather than cache a keyless environment. Cancelling startup or a refused
+// read never starts an unencrypted replacement server. Platforms without a
+// credential store keep their existing unsupported-store behavior.
+func SafeStorageEnv(ctx context.Context, waiting func(bool)) ([]string, error) {
+	return ssAwaitEnv(ctx, ssKeyWait, waiting, ssReadEnvironment)
+}
+
+type ssEnvResult struct {
+	env []string
+	err error
+}
+
+func ssAwaitEnv(ctx context.Context, notifyAfter time.Duration, waiting func(bool), read func(context.Context) ([]string, error)) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	log.Print("[safeStorage] reading the system credential store")
+	ch := make(chan ssEnvResult, 1)
+	go func() {
+		env, err := read(ctx)
+		ch <- ssEnvResult{env, err}
+	}()
+	timer := time.NewTimer(notifyAfter)
+	defer timer.Stop()
+	waited := false
+	defer func() {
+		if waited && waiting != nil {
+			waiting(false)
+		}
+	}()
+	tick := timer.C
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case r := <-ch:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if r.err != nil {
+				log.Printf("[safeStorage] credential-store read failed after %s: %v", time.Since(started).Round(time.Millisecond), r.err)
+				return nil, r.err
+			}
+			log.Printf("[safeStorage] credential-store read completed after %s (native key ready=%t)", time.Since(started).Round(time.Millisecond), ssHasServerKey(r.env))
+			return r.env, nil
+		case <-tick:
+			tick = nil
+			waited = true
+			log.Printf("[safeStorage] waiting for credential-store authorization after %s; server startup is paused", notifyAfter)
+			if waiting != nil {
+				waiting(true)
+			}
+		}
+	}
+}
+
+func ssHasServerKey(env []string) bool {
+	for _, value := range env {
+		if len(value) > len(ssServerKeyEnv)+1 && value[:len(ssServerKeyEnv)+1] == ssServerKeyEnv+"=" {
+			return true
+		}
+	}
+	return false
+}
+
+func ssReadEnvironment(ctx context.Context) ([]string, error) {
+	dir := x3ElectronUserData()
+	return ssReadEnvironmentWith(ctx, ksSecrets(), dir, func() []byte { return ssElectronCBCKey(dir) }, x3SafeStorageGCMKey)
+}
+
+func ssReadEnvironmentWith(ctx context.Context, store ssSecretStore, dir string, readCBC func() []byte, readGCM func(string) ([]byte, error)) ([]string, error) {
 	type result struct {
 		key []byte
 		err error
 	}
-	dir := x3ElectronUserData()
 	// Electron Alma's macOS key, when needed, is looked up meanwhile: a
 	// Keychain that asks the user holds the launch back once, not twice.
 	cbc := make(chan []byte, 1)
-	go func() { cbc <- ssElectronCBCKey(dir) }()
+	go func() { cbc <- readCBC() }()
 	ch := make(chan result, 1)
 	go func() {
-		k, err := ssServerKey(ksSecrets())
+		k, err := ssServerKeyContext(ctx, store)
 		ch <- result{k, err}
 	}()
-	deadline := time.NewTimer(ssKeyWait)
-	defer deadline.Stop()
 	var key []byte
 	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	case r := <-ch:
-		if r.err != nil {
-			log.Printf("[safeStorage] no credential store key, secrets stay unencrypted: %v", r.err)
+		if r.err != nil && !errors.Is(r.err, errors.ErrUnsupported) {
+			return nil, fmt.Errorf("could not read Alma's encryption key from the system credential store: %w", r.err)
+		}
+		if errors.Is(r.err, errors.ErrUnsupported) {
+			log.Print("[safeStorage] this platform has no available credential store")
 		}
 		key = r.key
-	case <-deadline.C:
-		log.Printf("[safeStorage] the credential store did not answer in %s, secrets stay unencrypted", ssKeyWait)
-		deadline.Reset(0) // the Electron key's wait is over too
 	}
 	var electronKey, cbcKey []byte
 	if dir != "" {
-		electronKey, _ = x3SafeStorageGCMKey(dir)
+		electronKey, _ = readGCM(dir)
 	}
 	select {
 	case cbcKey = <-cbc:
-	case <-deadline.C:
-		log.Printf("[safeStorage] the Keychain did not give Electron Alma's key in %s; its plugin secrets stay sealed", ssKeyWait)
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return ssEnv(key, electronKey, cbcKey)
+	return ssEnv(key, electronKey, cbcKey), nil
 }
 
 // ssElectronCBCKey is macOS Electron Alma's safeStorage key, read only

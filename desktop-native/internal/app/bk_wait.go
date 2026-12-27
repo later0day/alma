@@ -21,22 +21,41 @@ const bkWaitFor = 30 * time.Second
 
 // BackendDeadline starts the backend's clock, as the app starts its server.
 func (a *App) BackendDeadline() {
+	seq := a.bkDeadlineSeq.Add(1)
+	a.bkOverdue.Store(false)
 	time.AfterFunc(bkWaitFor, func() {
+		if a.bkDeadlineSeq.Load() != seq || a.bkCredentialWait.Load() {
+			return
+		}
 		a.bkOverdue.Store(true)
 		a.update(func() {})
 	})
 }
 
+// SetBackendCredentialWait explains an OS authorization prompt separately
+// from a server that failed to start. The server gets its own startup
+// budget once the credential-store read ends.
+func (a *App) SetBackendCredentialWait(waiting bool) {
+	was := a.bkCredentialWait.Swap(waiting)
+	if was && !waiting {
+		a.BackendDeadline()
+	}
+	a.update(func() {})
+}
+
 // bkStuck reports whether the backend is overdue: no connection, or no chat
 // list from it yet.
 func (a *App) bkStuck() bool {
-	return a.backendErr == "" && a.bkOverdue.Load() && (a.client == nil || !a.threadsReady)
+	return a.backendErr == "" && !a.bkCredentialWait.Load() && a.bkOverdue.Load() && (a.client == nil || !a.threadsReady)
 }
 
 // bkPanel is the main pane when the server did not start or does not answer.
 func (a *App) bkPanel(c *ui.Context, p *theme.Palette) {
 	ui.Column(c).Grow(1).Gap(8).Padding(32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		if a.backendErr != "" {
+		if a.bkCredentialWait.Load() {
+			ui.Text(c, i18n.T("chat.waitingForCredentialStore", "Waiting for system credential-store authorization")).FontWeight(600).FontSize(textBody)
+			ui.Text(c, i18n.T("chat.credentialStoreAuthorizationHint", "Allow Alma to access the system credential store in the system prompt. Startup continues automatically when access is granted.")).Selectable().FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).MaxWidth(560)
+		} else if a.backendErr != "" {
 			ui.Text(c, i18n.T("chat.serverDidNotStart", "The Alma server didn't start")).FontWeight(600).FontSize(textBody)
 			ui.Text(c, a.backendErr).Selectable().FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).MaxWidth(560)
 		} else {

@@ -5,11 +5,55 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yetone/alma/desktop-native/internal/api"
 )
+
+func TestBkCredentialWaitPanel(t *testing.T) {
+	a := New()
+	t.Cleanup(a.Close)
+	a.SetBackendCredentialWait(true)
+	a.bkOverdue.Store(true) // an OS prompt is not a timed-out server
+	tt := ui.NewTester(a.View, 1200, 800)
+	tt.Frame()
+	for _, s := range []string{"Waiting for system credential-store authorization", "Retry", "Open Log Folder"} {
+		if !tt.HasText(s) {
+			t.Fatalf("missing %q: %v", s, tt.Texts())
+		}
+	}
+	if a.bkStuck() || tt.HasText("The Alma server isn't answering") {
+		t.Fatal("authorization wait was mislabeled as a stuck backend")
+	}
+	bkShot(t, tt, "credential-wait")
+}
+
+func TestBkCredentialWaitRestartsServerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &App{}
+		a.BackendDeadline()
+		time.Sleep(8 * time.Second)
+		a.SetBackendCredentialWait(true)
+		time.Sleep(40 * time.Second)
+		synctest.Wait()
+		if a.bkOverdue.Load() || a.bkStuck() {
+			t.Fatal("the server startup deadline ran during authorization")
+		}
+		a.SetBackendCredentialWait(false)
+		time.Sleep(29 * time.Second)
+		if a.bkStuck() {
+			t.Fatal("the backend did not get a fresh startup budget")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if !a.bkStuck() {
+			t.Fatal("the normal backend deadline stopped working after authorization")
+		}
+	})
+}
 
 // X: DgdOahd58462: a backend that never answers ends in a panel with Retry
 // and the log folder, not a spinner for good.

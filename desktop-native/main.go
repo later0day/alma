@@ -7,10 +7,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +60,7 @@ func main() {
 	// beachball can be matched to its cause (Discord: Sloan).
 	ui.LogSlowFrames(300 * time.Millisecond)
 	a := app.New()
+	backendCtx, cancelBackend := context.WithCancel(context.Background())
 	a.MenusRegisterOpenHandlers()             // capture macOS cold-launch Finder "Open With" / Dock drops before Run
 	var server atomic.Pointer[sidecar.Server] // set as soon as it is spawned: a quit while it starts stops it too
 	a.SetSidecarHolder(&server)               // settings_daemon.go: live sidecar <-> background daemon handoff
@@ -121,17 +122,20 @@ func main() {
 		}
 		a.BackendDeadline() // bk_wait.go: no endless spinner
 		go func() {
-			env := sync.OnceValue(app.SafeStorageEnv) // ss_server_key.go: the secrets table's keychain key
-			go env()                                  // asked now, waited for only when the server starts
-			s, err := sidecar.StartWith(context.Background(), sidecar.Options{
-				Attach:          true,
-				Output:          app.Fa6LogOutput(),
-				EnvLater:        env,
+			s, err := sidecar.StartWith(backendCtx, sidecar.Options{
+				Attach: true,
+				Output: app.Fa6LogOutput(),
+				EnvLater: func(ctx context.Context) ([]string, error) {
+					return app.SafeStorageEnv(ctx, a.SetBackendCredentialWait)
+				},
 				AppVersion:      mygo.App.Version(),
 				KeychainService: sidecar.DetectKeychainService(),
 				OnSpawn:         func(s *sidecar.Server) { server.Store(s) },
 			})
 			if err != nil {
+				if errors.Is(err, context.Canceled) && backendCtx.Err() != nil {
+					return
+				}
 				log.Printf("backend: %v", err)
 				win.Update(func() { a.SetBackendError(err) })
 				a.Gd1ShowLocal()
@@ -144,6 +148,7 @@ func main() {
 		}()
 	})
 	mygo.App.OnQuit(func() {
+		cancelBackend()
 		app.LocalFlush() // local_store.go: the last moment's drafts and settings, before any wait
 		app.Gb1Flush()   // gb1_posthog.go: send what is queued, ≤2s
 		a.Close()

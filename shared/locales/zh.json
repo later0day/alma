@@ -296,6 +296,8 @@
         "windowTitleNeedsInput": "等待你回复",
         "settled": "已标记为完成",
         "unsettled": "已移回{{status}}",
+        "waitingForCredentialStore": "正在等待系统凭据存储授权",
+        "credentialStoreAuthorizationHint": "请在系统弹窗中允许 Alma 访问钥匙串或系统凭据存储。授权完成后会自动继续启动。",
         "serverDidNotStart": "Alma 服务没能启动",
         "serverStarting": "正在启动 Alma 服务…",
         "serverNotAnswering": "Alma 服务没有响应",

@@ -126,7 +126,14 @@ func StartWith(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	if opts.EnvLater != nil {
-		opts.Env = append(opts.Env[:len(opts.Env):len(opts.Env)], opts.EnvLater()...)
+		env, err := opts.EnvLater(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("prepare server environment: %w", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		opts.Env = append(opts.Env[:len(opts.Env):len(opts.Env)], env...)
 		opts.EnvLater = nil
 	}
 	s := &Server{BaseURL: base, Port: port, Owned: true}

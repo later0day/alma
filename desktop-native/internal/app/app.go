@@ -105,10 +105,11 @@ type App struct {
 
 	memExtract *api.MemoryExtraction // why nothing was extracted (memory_notice.go)
 
-
-	backendErr string
-	bkOverdue  atomic.Bool // the backend's deadline passed (bk_wait.go)
-	connected  bool
+	backendErr       string
+	bkOverdue        atomic.Bool // the backend's deadline passed (bk_wait.go)
+	bkDeadlineSeq    atomic.Uint64
+	bkCredentialWait atomic.Bool
+	connected        bool
 
 	threads            []api.Thread
 	threadsReady       bool
