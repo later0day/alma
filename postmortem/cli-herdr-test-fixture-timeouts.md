@@ -26,7 +26,8 @@ calls, and the persisted empty archive. The two archive-restoration cases
 also stop their unused Hubs. The fixture's internal test seam is explicitly
 typed so the normal lint hook passes.
 
-Production services, test deadlines, and test selection are unchanged.
+The timeout fix changes fixtures; its production services, test deadlines,
+and test selection are unchanged.
 The existing no-auto-archive behavior is documented in postmortem/356.
 
 ## Verification of the original fix
@@ -58,3 +59,31 @@ suites passed all 80 tests without skips in three further rounds, and
 touched-file ESLint passed. Upstream's 382 existing TypeScript diagnostics
 are identical before and after this patch; neither fixture has a diagnostic.
 That baseline typecheck repair is tracked separately in #599 and #602.
+
+## Upstream full-suite CI follow-up
+
+The first upstream run of #651 passed both timeout fixture files (223 ms
+for Herdr and 3,239 ms for the fourteen CLI cases). It also exposed three
+suite failures and ten failed tests across eleven other files: stale
+Node/Go golden data, outdated resolver/permission stubs, an old thread-row
+expectation, CLI alias parsing and a child stdin pipe, a historical clock,
+OpenCode's short-absence grace, and an incomplete channel mapping.
+
+While that run was executing, Thauma109 opened #653 for precisely these
+baseline failures. This branch reuses that PR's original commit,
+`bbfb560f7414ae569625f3f08fc022425dbef069`, through a merge, retaining its
+author and history. #651 depends on #653; landing #653 first leaves the two
+timeout fixtures and this report as #651's effective changes.
+
+The dependency updates Go's generated terminal-width table and shared
+screen golden to Node 22's Unicode 17, refreshes the source/token golden
+contracts, and repairs the CLI/Herdr rigs. Its optional scan timestamp
+preserves production callers' existing default clock. The timeout files
+themselves remain byte-identical to the earlier fork validation.
+
+The combined branch passed all 230 tests in eighteen related suites in
+three rounds, without skips. Go's Herdr golden tests and turntools suite
+also passed. TypeScript's 382 existing diagnostics are unchanged, and the
+dependency's existing touched-file lint count remains 56; the two timeout
+fixtures remain lint-clean. Full local and upstream CI results are recorded
+in the pull request as the combined head is checked.
