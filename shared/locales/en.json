@@ -3082,6 +3082,7 @@
             "deliverAlma": "Results stay in the task's chat.",
             "chatId": "Chat ID",
             "noChats": "No chats yet: message the bot once, or type a chat ID.",
+            "noPluginChats": "No chat is allowed yet: allow one in Settings → Channels.",
             "weixin": "WeChat",
             "saved": "Saved",
             "new": "New task",

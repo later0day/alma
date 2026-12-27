@@ -794,6 +794,7 @@ import { MessageBridge, GO_OWNED_TELEGRAM_ID } from './channels/message-bridge';
 import { DiscordBridge, GO_OWNED_DISCORD_ID } from './channels/discord-bridge';
 import { getDiscordJs } from './channels/discord-bot';
 import { FeishuBridge } from './channels/feishu-bridge';
+import { transcribeVoiceFile } from './channels/voice-file';
 import { getLarkCliManager, type FeishuBrand } from './channels/lark-cli-manager';
 import { WeixinBridge } from './channels/weixin-bridge';
 import { RaftBridge } from './channels/raft-bridge';
@@ -14779,7 +14780,11 @@ Write it in the same language as the user's message (or the agent's reply if the
     /** Provider (SDK) types whose APIs accept raw PDF file parts. */
     private static readonly PDF_CAPABLE_PROVIDER_TYPES = new Set(['anthropic', 'google', 'openai', 'copilot']);
 
-    private async processFilePartsToText(modelMessages: ModelMessage[], opts?: { pdfCapable?: boolean }): Promise<ModelMessage[]> {
+    private async processFilePartsToText(
+        modelMessages: ModelMessage[],
+        /** noPaths: whoever wrote has no tools and is not the user (#512) — no file is kept for tools, no path of this computer goes into the prompt. */
+        opts?: { pdfCapable?: boolean; noPaths?: boolean }
+    ): Promise<ModelMessage[]> {
         const decodeDataUrl = (dataUrl: string): { data: Buffer; isBase64: boolean } | undefined => {
             try {
                 if (!dataUrl.startsWith('data:')) return undefined;
@@ -14904,7 +14909,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 // does for local files — instead of an "omitted" placeholder.
                 // Byte-only clients (iOS, relay, chat bridges) had no path.
                 const saveForTools = async (mediaType: string, data: string | undefined): Promise<TextPart | undefined> => {
-                    if (!data) return undefined;
+                    if (!data || opts?.noPaths) return undefined;
                     try {
                         let bytes: Buffer | undefined;
                         if (data.startsWith('data:')) {
@@ -15109,7 +15114,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 newContent.push(trailingPlaceholder ?? part);
             }
 
-            processedMessages.push({ ...mm, content: await this.withAttachmentPathNotes(newContent) });
+            processedMessages.push({ ...mm, content: opts?.noPaths ? newContent : await this.withAttachmentPathNotes(newContent) });
         }
 
         return processedMessages;
@@ -21465,10 +21470,17 @@ Write it in the same language as the user's message (or the agent's reply if the
             }
         });
         // end go-bridge(weixin brain)
-        // #382: a text the plugin that carries the chat is to send.
+        // #382: a message the plugin that carries the chat is to send, or a
+        // voice message that came through one (whisper.cpp lives here).
         this.app.post('/__alma_go/pluginchannel-rt', async (req, res) => {
             if (!authorized(req)) return res.status(403).end();
-            res.json(await sendToPluginChannel(asRecord(req.body)));
+            const body = asRecord(req.body);
+            if (body.op !== 'transcribe') return res.json(await sendToPluginChannel(body));
+            try {
+                res.json({ text: await transcribeVoiceFile(String(body.path ?? ''), body.skipCloud === true) });
+            } catch (error) {
+                res.json({ error: error instanceof Error ? error.message : String(error) });
+            }
         });
         // go-bridge(threads, B22): the Go server serves GET /api/threads/:id,
         // branch, activate, message rollback and PUT /api/thread-briefs/config.
@@ -30360,6 +30372,8 @@ ${memoryList}`;
         // normalizeMessagesForConversion drops only role- or parts-less
         // messages and hollow assistants, so these are its user messages' ids.
         let normalizedUserIds = messagesWithMemory.filter(m => m.role === 'user' && m.parts).map(m => m.id);
+        // A chat of other people that a plugin carries: see processFilePartsToText.
+        const noPaths = opts?.source === 'plugin-channel' && !!(opts?.noTools || forceNoTools);
         const turnHistoryRequest = { messages: messagesWithMemory, tools: selectedTools, visionInput: turnVisionInput, galleryCacheDir: this.galleryCacheDir };
         // The history conversion and what follows it (the user's files, the
         // vision relay, the image strip), as one step.
@@ -30384,17 +30398,18 @@ ${memoryList}`;
             });
             // The user's files are saved and their paths recorded, whatever
             // this model can read (turnAttachments.ts).
-            if (turnUserMessages(messagesWithMemory.map(m => ({ id: m.id, message: m }))).some(r => filePartsOf(r.message).length)) {
+            if (!noPaths && turnUserMessages(messagesWithMemory.map(m => ({ id: m.id, message: m }))).some(r => filePartsOf(r.message).length)) {
                 await this.recordTurnAttachments(threadId).catch(e => console.warn('[attachments] record failed:', e));
             }
             modelMessages = await this.processFilePartsToText(modelMessages, {
                 pdfCapable: APIServer.PDF_CAPABLE_PROVIDER_TYPES.has(effectiveProviderType || ''),
+                noPaths,
             });
             // A long thread's oldest images go out as paths, half the threshold at
             // a time; Settings → Chat → Advanced sets the threshold (imageOffload.ts).
             modelMessages = await offloadOldImages(
                 modelMessages,
-                (bytes, mediaType, filename) => materializeAttachment(this.attachmentsDir, bytes, filename, mediaType),
+                async (bytes, mediaType, filename) => (noPaths ? undefined : materializeAttachment(this.attachmentsDir, bytes, filename, mediaType)),
                 imageOffloadAt(parsedSettings?.chat?.imageOffloadAt)
             );
 
@@ -30437,7 +30452,7 @@ ${memoryList}`;
         // G247: with no remote workspace (withRemoteCopy), Go's runner also
         // runs the steps after a history with gallery-cache file parts.
         const historyImages = () =>
-            GO_TURN_HISTORY_IMAGES
+            GO_TURN_HISTORY_IMAGES && !noPaths
                 ? {
                       imageOffloadAt: imageOffloadAt(parsedSettings?.chat?.imageOffloadAt),
                       attachmentsDir: this.attachmentsDir,

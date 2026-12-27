@@ -3081,6 +3081,7 @@
             "deliverAlma": "결과는 작업의 채팅에 남아요.",
             "chatId": "채팅 ID",
             "noChats": "아직 채팅이 없어요. 봇에게 메시지를 한 번 보내거나 채팅 ID를 입력하세요.",
+            "noPluginChats": "아직 허용된 채팅이 없어요. 설정 → 채널에서 허용하세요.",
             "weixin": "WeChat",
             "saved": "저장했어요",
             "new": "새 작업",

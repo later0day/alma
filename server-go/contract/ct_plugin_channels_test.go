@@ -3,7 +3,10 @@
 package contract
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -110,4 +113,129 @@ func TestCtPluginChannels(t *testing.T) {
 
 	c.post("/api/plugins/"+esc(id)+"/disable", nil).Want(200)
 	eventually(t, 10*time.Second, "a plugin that is off has no channel", func() bool { return find() == nil })
+}
+
+// The same with files (#512): the plugin says which it can send, and what it
+// is given is read while send runs.
+const ctFilePlugin = `export async function activate(context) {
+  const sent = [];
+  let reads = 0;
+  const channel = context.channels.register({ id: 'qq', name: 'CT QQ', accepts: ['image'], send: async m => {
+    const files = await Promise.all((m.attachments ?? []).map(async a => ({ kind: a.kind, name: a.name, mime: a.mime, bytes: Buffer.from(await a.read()).toString('base64') })));
+    sent.push({ chatId: m.chatId, text: m.text, files });
+  } });
+  const ds = [
+    context.commands.register('say', async m => channel.receive({ ...m, attachments: m.attachments.map(({ later, ...a }) => ({ ...a, read: () => (reads++, later) })) })),
+    context.commands.register('sent', async () => sent),
+    context.commands.register('reads', async () => reads),
+  ];
+  return { dispose() { ds.forEach(d => d.dispose()); channel.dispose(); } };
+}
+`
+
+// A picture and a text file of an allowed chat reach the model, those of a
+// chat nobody allowed are not even read; and Alma can write there first, with
+// a picture but not with a file the plugin cannot send.
+func TestCtPluginChannelFiles(t *testing.T) {
+	if ctServer() != "go" {
+		t.Skip("the Go server answers a plugin's chats")
+	}
+	c := newClient(t)
+	llm := ctLLM(t)
+	p, model := ctProvider(t, c, llm, "custom")
+	c.put("/api/providers/"+esc(str(p["id"]))+"/models", map[string]any{"models": []any{"mock-custom"}, "availableModels": []any{
+		map[string]any{"id": "mock-custom", "capabilityOverrides": map[string]any{"functionCalling": true, "vision": true}},
+	}}).Want(200)
+	id := ctPluginID("ct-files")
+	ctInstallPlugin(t, c, id, map[string]any{"permissions": []any{"channels:register"}}, ctFilePlugin)
+	channel := "plugin:" + id + ":qq"
+	run := func(cmd string, args ...any) any {
+		t.Helper()
+		return c.post("/api/plugins/execute-command", map[string]any{"commandId": id + "." + cmd, "args": args}).Want(200).Obj()["result"]
+	}
+	const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	say := func(mid, text string) any {
+		t.Helper()
+		return run("say", map[string]any{"id": mid, "chatId": "7", "kind": "private", "sender": map[string]any{"id": 7, "name": "Ann"}, "text": text, "attachments": []any{
+			map[string]any{"kind": "image", "name": "dot.png", "later": dot},
+			map[string]any{"kind": "file", "name": "bird.md", "later": base64.StdEncoding.EncodeToString([]byte("The secret bird is a heron."))},
+		}})
+	}
+	if got := say("f1", "look"); got != "waiting" {
+		t.Fatalf("a chat nobody allowed: %v", got)
+	}
+	if n := run("reads"); n != 0.0 {
+		t.Fatalf("%v files read of a chat nobody allowed", n)
+	}
+	var chat string
+	list, _ := c.get("/api/plugin-channels").Want(200).Obj()["channels"].([]any)
+	for _, v := range list {
+		if str(dig(v, "key")) == channel {
+			chat = str(dig(v, "waiting", 0, "chat"))
+		}
+	}
+	if chat == "" {
+		t.Fatalf("the chat is not listed: %v", list)
+	}
+	c.put("/api/settings", map[string]any{"chat": map[string]any{"defaultModel": model}, "pluginChannels": map[string]any{"chats": []any{
+		map[string]any{"channel": channel, "chat": chat, "name": "Ann", "kind": "private"},
+	}}}).Want(200)
+	t.Cleanup(func() { c.put("/api/settings", map[string]any{"pluginChannels": map[string]any{"chats": []any{}}}) })
+	llm.SetDefault(mockllm.Reply{Text: "A heron."})
+	if got := say("f2", "which bird?"); got != "queued" {
+		t.Fatalf("an allowed chat: %v", got)
+	}
+	sent := func(n int) any {
+		t.Helper()
+		var all []any
+		eventually(t, 90*time.Second, "the plugin gets it to send", func() bool {
+			all, _ = run("sent").([]any)
+			return len(all) >= n
+		})
+		return all[n-1]
+	}
+	if got := sent(1); dig(got, "text") != "A heron." {
+		t.Fatalf("the answer: %v", got)
+	}
+	seen := false
+	for _, r := range llm.RequestsOf(mockllm.KindChat) {
+		b := string(r.Body)
+		if strings.Contains(b, "which bird?") && strings.Contains(b, "channel_context") {
+			seen = true
+			if !strings.Contains(b, "image_url") || !strings.Contains(b, "The secret bird is a heron.") {
+				t.Fatalf("the files did not reach the model: %.3000s", b)
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("no model call carries the message")
+	}
+
+	// Alma writes first.
+	dir := t.TempDir()
+	png, _ := base64.StdEncoding.DecodeString(dot)
+	pic, zip := filepath.Join(dir, "chart.png"), filepath.Join(dir, "all.zip")
+	for f, b := range map[string][]byte{pic: png, zip: []byte("PK")} {
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := "/api/chat/" + esc(channel+"/"+chat)
+	c.post(to+"/send-text", map[string]any{"text": "Good morning"}).Want(200)
+	if got := sent(2); dig(got, "text") != "Good morning" || dig(got, "chatId") != "7" {
+		t.Fatalf("a text: %v", got)
+	}
+	c.post(to+"/send-photo", map[string]any{"filePath": pic, "caption": "Numbers"}).Want(200)
+	if got := sent(3); dig(got, "text") != "Numbers" || dig(got, "files", 0, "kind") != "image" || dig(got, "files", 0, "name") != "chart.png" || dig(got, "files", 0, "bytes") != dot {
+		t.Fatalf("a picture: %v", got)
+	}
+	if r := c.post(to+"/send-document", map[string]any{"filePath": zip}); r.Status < 400 {
+		t.Fatalf("a file the plugin cannot send: %d %s", r.Status, r.Body)
+	}
+	if r := c.post("/api/chat/"+esc(channel+"/999")+"/send-text", map[string]any{"text": "psst"}); r.Status < 400 {
+		t.Fatalf("a chat nobody allowed: %d %s", r.Status, r.Body)
+	}
+	if all, _ := run("sent").([]any); len(all) != 3 {
+		t.Fatalf("sent: %v", all)
+	}
 }

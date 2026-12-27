@@ -3071,6 +3071,7 @@
       "deliverAlma": "Sonuçlar görevin sohbetinde kalır.",
       "chatId": "Sohbet Kimliği",
       "noChats": "Henüz sohbet yok: bota bir kez mesaj gönderin veya bir sohbet kimliği yazın.",
+      "noPluginChats": "Henüz izin verilen sohbet yok: Ayarlar → Kanallar bölümünden birine izin verin.",
       "weixin": "WeChat",
       "saved": "Kaydedildi",
       "new": "Yeni görev",

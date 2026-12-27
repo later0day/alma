@@ -3056,6 +3056,7 @@
             "deliverAlma": "Kết quả được giữ trong cuộc trò chuyện của tác vụ.",
             "chatId": "Chat ID",
             "noChats": "Chưa có cuộc trò chuyện: nhắn cho bot một lần, hoặc nhập chat ID.",
+            "noPluginChats": "Chưa có cuộc trò chuyện nào được phép: hãy cho phép trong Cài đặt → Kênh.",
             "weixin": "WeChat",
             "saved": "Đã lưu",
             "new": "Tác vụ mới",
