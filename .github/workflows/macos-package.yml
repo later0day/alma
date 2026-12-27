@@ -45,7 +45,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: server-go/go.mod
+          # The helper launcher also uses the macOS deployment-target linker flag.
+          go-version-file: desktop-native/go.mod
           cache-dependency-path: server-go/go.sum
       - name: Build the existing Activity helper compiler for the guest
         working-directory: server-go
