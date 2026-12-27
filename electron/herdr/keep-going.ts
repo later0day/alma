@@ -218,7 +218,9 @@ function claudeWants(s: ClaudeState, b: Buffer): boolean {
 function textOf(content: unknown): string {
     if (typeof content === 'string') return content;
     if (Array.isArray(content))
-        return content.map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n');
+        return content
+            .map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+            .join('\n');
     return '';
 }
 
@@ -236,7 +238,15 @@ function msOf(v: unknown): number | null {
 /** Folds one Claude Code transcript line into the state. */
 export function foldClaudeLine(s: ClaudeState, raw: string): void {
     const prompt = raw.includes('"type":"user"') && !raw.includes('tool_result');
-    if (!prompt && !raw.includes('goal_status') && !raw.includes('ScheduleWakeup') && !raw.includes('Cron') && !raw.includes('session_cron_carry') && !(s.pending.size && raw.includes('tool_result'))) return;
+    if (
+        !prompt &&
+        !raw.includes('goal_status') &&
+        !raw.includes('ScheduleWakeup') &&
+        !raw.includes('Cron') &&
+        !raw.includes('session_cron_carry') &&
+        !(s.pending.size && raw.includes('tool_result'))
+    )
+        return;
     let line: {
         type?: string;
         isMeta?: unknown;
@@ -304,7 +314,9 @@ export function foldClaudeLine(s: ClaudeState, raw: string): void {
         const a = line.attachment;
         const at = timeOf(line);
         s.crons = new Map();
-        for (const t of Array.isArray(a.tasks) ? (a.tasks as { id?: unknown; createdAt?: unknown; recurring?: unknown; cron?: unknown; prompt?: unknown }[]) : []) {
+        for (const t of Array.isArray(a.tasks)
+            ? (a.tasks as { id?: unknown; createdAt?: unknown; recurring?: unknown; cron?: unknown; prompt?: unknown }[])
+            : []) {
             if (!t || typeof t.id !== 'string') continue;
             s.crons.set(t.id, {
                 at: msOf(t.createdAt) ?? at,
@@ -320,7 +332,15 @@ export function foldClaudeLine(s: ClaudeState, raw: string): void {
     const content = line.message?.content;
     if (!Array.isArray(content)) return;
     const at = timeOf(line);
-    for (const b of content as { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: unknown; content?: unknown }[]) {
+    for (const b of content as {
+        type?: string;
+        id?: string;
+        name?: string;
+        input?: Record<string, unknown>;
+        tool_use_id?: string;
+        is_error?: unknown;
+        content?: unknown;
+    }[]) {
         if (!b || typeof b !== 'object') continue;
         if (b.type === 'tool_use' && typeof b.id === 'string') {
             if (b.name === 'ScheduleWakeup') {
@@ -453,7 +473,11 @@ function codexShown(g: OngoingGoal, now: number): boolean {
 export function foldCodexLine(s: CodexState, raw: string): void {
     if (!raw.includes('thread_goal')) return;
     try {
-        const line = JSON.parse(raw) as { type?: string; timestamp?: unknown; payload?: { type?: string; goal?: { status?: unknown; objective?: unknown } | null } };
+        const line = JSON.parse(raw) as {
+            type?: string;
+            timestamp?: unknown;
+            payload?: { type?: string; goal?: { status?: unknown; objective?: unknown } | null };
+        };
         if (line.payload?.type !== 'thread_goal_updated') return;
         const status = line.payload.goal?.status;
         s.status = typeof status === 'string' ? status : null;
@@ -555,7 +579,9 @@ export function codexGoal(home: string, threadId: string): OngoingGoal | null | 
     try {
         db = new Database(file, { readonly: true, fileMustExist: true });
         const row = db
-            .prepare('SELECT objective, status, token_budget, tokens_used, time_used_seconds, created_at_ms, updated_at_ms FROM thread_goals WHERE thread_id = ?')
+            .prepare(
+                'SELECT objective, status, token_budget, tokens_used, time_used_seconds, created_at_ms, updated_at_ms FROM thread_goals WHERE thread_id = ?'
+            )
             .get(threadId) as Record<string, unknown> | undefined;
         if (!row || typeof row.status !== 'string') return null;
         const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
@@ -704,7 +730,13 @@ export class OngoingScan {
 
     /** The cron jobs an agy transcript has running, oldest first. */
     agyCrons(file: string): AgyCron[] {
-        const scan = this.read(this.agy, file, () => ({ crons: new Map() }), foldAgyLine, (_s, b) => AGY_MARKS.some(m => b.includes(m)));
+        const scan = this.read(
+            this.agy,
+            file,
+            () => ({ crons: new Map() }),
+            foldAgyLine,
+            (_s, b) => AGY_MARKS.some(m => b.includes(m))
+        );
         return scan ? [...scan.state.crons.values()].sort((a, b) => a.at - b.at) : [];
     }
 
@@ -751,9 +783,7 @@ export class OngoingScan {
             if (goal === undefined) {
                 const scan = this.read(this.codex, file, () => ({ status: null, at: 0 }), foldCodexLine);
                 const st = scan?.state;
-                goal = st?.status
-                    ? { objective: st.objective ?? '', status: st.status, since: st.at, at: st.at, checks: 0, last: null, earlier: [] }
-                    : null;
+                goal = st?.status ? { objective: st.objective ?? '', status: st.status, since: st.at, at: st.at, checks: 0, last: null, earlier: [] } : null;
             }
             d = { goal: goal && codexShown(goal, now) ? goal : null, loop: null };
         } else if (agent === 'pi' || agent === 'omp') {
@@ -768,27 +798,51 @@ export class OngoingScan {
      * still being read it waits for it, so a loop not yet read is never
      * taken for none.
      */
-    async ofWhole(agent: string, file: string, sessionId: string): Promise<OngoingWork> {
-        const work = this.of(agent, file, sessionId);
+    async ofWhole(agent: string, file: string, sessionId: string, now?: number): Promise<OngoingWork> {
+        const work = this.of(agent, file, sessionId, now);
         const reading = (this.claude.get(file) ?? this.codex.get(file) ?? this.pi.get(file))?.reading;
         if (!reading) return work;
         await reading;
-        return this.of(agent, file, sessionId);
+        return this.of(agent, file, sessionId, now);
     }
 
     private readClaude(file: string): Scan<ClaudeState> | null {
-        return this.read(this.claude, file, () => ({ goal: null, goalAt: 0, wakeupDue: null, wakeupCall: null, crons: new Map(), pending: new Map() }), foldClaudeLine, claudeWants);
+        return this.read(
+            this.claude,
+            file,
+            () => ({ goal: null, goalAt: 0, wakeupDue: null, wakeupCall: null, crons: new Map(), pending: new Map() }),
+            foldClaudeLine,
+            claudeWants
+        );
     }
 
     private readPi(file: string): Scan<PiState> | null {
-        return this.read(this.pi, file, () => ({ mode: null, goal: null }), foldPiLine, (_s, b) => b.includes(PI_MARK));
+        return this.read(
+            this.pi,
+            file,
+            () => ({ mode: null, goal: null }),
+            foldPiLine,
+            (_s, b) => b.includes(PI_MARK)
+        );
     }
 
-    private read<S>(cache: Map<string, Scan<S>>, file: string, fresh: () => S, fold: (s: S, line: string) => void, wants?: (s: S, line: Buffer) => boolean): Scan<S> | null {
+    private read<S>(
+        cache: Map<string, Scan<S>>,
+        file: string,
+        fresh: () => S,
+        fold: (s: S, line: string) => void,
+        wants?: (s: S, line: Buffer) => boolean
+    ): Scan<S> | null {
         // Lines are cut at newline bytes, which never fall inside a UTF-8
         // character; only a line the fold wants is made a string.
-        return scanLines(cache, file, fresh, (st, line) => {
-            if (!wants || wants(st, line)) fold(st, line.toString('utf8'));
-        }, { startAt: (fd, size) => (size > SKIP_OLD_OVER ? recentStart(fd, size) : 0) });
+        return scanLines(
+            cache,
+            file,
+            fresh,
+            (st, line) => {
+                if (!wants || wants(st, line)) fold(st, line.toString('utf8'));
+            },
+            { startAt: (fd, size) => (size > SKIP_OLD_OVER ? recentStart(fd, size) : 0) }
+        );
     }
 }

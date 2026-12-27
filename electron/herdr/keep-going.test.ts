@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     agyLoop,
     agyScreenCrons,
@@ -25,7 +25,6 @@ beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keep-going-'));
 });
 afterEach(() => {
-    vi.restoreAllMocks();
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -432,14 +431,13 @@ describe('a long transcript', () => {
     });
 
     it('is read in the background, never all on the request: the chip waits, the sleep sweep waits for it', async () => {
-        vi.spyOn(Date, 'now').mockReturnValue(T0 + 60_000);
         const file = path.join(dir, 's.jsonl');
         const lines: unknown[] = [goal(T0, { met: false, sentinel: true, condition: 'ship it' })];
         for (let i = 0; i < 2600; i++) lines.push(filler(T0 + i)); // ~10 MB, over what is read at once
         write(file, lines);
         const scan = new OngoingScan();
         expect(scan.of('claude', file, 's', T0 + 60_000)).toBeNull(); // still reading
-        expect(await scan.ofWhole('claude', file, 's')).not.toBeNull();
+        expect(await scan.ofWhole('claude', file, 's', T0 + 60_000)).not.toBeNull();
         expect(scan.of('claude', file, 's', T0 + 60_000)).toBe('goal');
         // What is written next is read at once again.
         write(file, [goal(T0 + 5000, { met: true, condition: 'ship it' })], true);
