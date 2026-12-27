@@ -531,7 +531,9 @@ func (p *packer) stage() error {
 		if err := p.x4StageMacHelpers(srv); err != nil { // x4_machelpers.go: CalTool, SimTool, HapticTool
 			return err
 		}
-		p.ah1StageActivityHelpers(srv) // ah1_activityhelpers.go: OCR without swiftc
+		if err := p.ah1StageActivityHelpers(srv); err != nil { // ah1_activityhelpers.go: OCR without swiftc
+			return err
+		}
 	}
 	vendorOS := map[string]string{"darwin": "darwin", "windows": "win32", "linux": "linux"}[p.goos]
 	vendorArch := map[string]string{"amd64": "x64", "arm64": "arm64"}[p.goarch]

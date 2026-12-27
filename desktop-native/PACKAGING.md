@@ -49,6 +49,8 @@ build/.pack/<goos>-<goarch>/         the generated mygo project (mygo.json + res
 | `-publish DIR` `-publish-url URL` `-upload-cmd CMD` | | only publish a release folder (below) |
 | `-self-test` | | run the packaged app's `--self-test` (host target only) |
 | `-skip-feed` | | no zip, no feed |
+| `-bundle-only` | | macOS intermediate bundle only: compile and check architecture/minimum OS, then let an external tool sign, verify and archive; incompatible with release signing, `-self-test` and `-dmg` |
+| `-mac-helpers DIR` | `ALMA_MAC_HELPERS_DIR` | use explicitly compiled system and Activity helpers; missing explicit inputs fail (see [Linux packaging](../docs/linux-macos-packaging.md)) |
 | | `ALMA_NATIVE_IDENTIFIER` | bundle id / AppUserModelID, default `com.yetone.alma`, Electron's (Squirrel.Mac requires it) |
 | | `ALMA_WIN_SIGN_COMMAND` | mygo `windows.signCommand` (wins over `WIN_CSC_LINK`) |
 | `-server-patches DIR` | `ALMA_SERVER_PATCHES` | `server-patches/`: the `SERIES` of server changes, upstream (`-`, marker checked) or applied to a copy of the repo before `pnpm build:server`; `none` ships the repo's `bin/server.mjs` unpatched (warned) |

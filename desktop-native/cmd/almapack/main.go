@@ -41,6 +41,8 @@ type packer struct {
 	installer     bool
 	selfTest      bool
 	skipFeed      bool
+	bundleOnly    bool
+	macHelpers    string
 
 	proj string // generated mygo project
 
@@ -74,6 +76,8 @@ func run() error {
 	flag.BoolVar(&p.installer, "installer", false, "also make the Windows installer (NSIS)")
 	flag.BoolVar(&p.selfTest, "self-test", false, "run the packaged app's --self-test afterwards (host platform only)")
 	flag.BoolVar(&p.skipFeed, "skip-feed", false, "do not write zips and feeds")
+	flag.BoolVar(&p.bundleOnly, "bundle-only", false, "only stage, compile and check a macOS app; an external tool must sign, verify and archive it")
+	flag.StringVar(&p.macHelpers, "mac-helpers", os.Getenv("ALMA_MAC_HELPERS_DIR"), "directory of previously compiled macOS helpers (caltool/, simtool/, haptictool/, computer-use/, activity-helpers/<arch>/); missing helpers fail")
 	flag.StringVar(&webOnly, "web-only", "", "only build the Web UI (the app for browsers) into this directory (web.go)")
 	p.k2Flags()
 	p.x4Flags()
@@ -135,6 +139,9 @@ func run() error {
 		p.notes = string(b)
 	}
 	p.identity = firstEnv("ALMA_MAC_SIGN_IDENTITY", "CSC_NAME")
+	if err := p.bundleOptions(); err != nil {
+		return err
+	}
 	if p.goos == "darwin" && p.identity == "" {
 		logf("No ALMA_MAC_SIGN_IDENTITY: signing ad hoc (runs on this Mac only; no notarization)")
 	}
@@ -167,6 +174,10 @@ func run() error {
 			return err
 		}
 	}
+	if p.bundleOnly {
+		logf("Bundle prepared at %s; external signing, signature verification and release packaging are required", app)
+		return nil
+	}
 	if p.goos == "darwin" {
 		if err := p.notarize(app); err != nil {
 			return err
@@ -183,6 +194,26 @@ func run() error {
 		}
 	}
 	logf("Packaged Alma %s for %s/%s in %s: %s", p.version, p.goos, p.goarch, time.Since(started).Round(time.Second), app)
+	return nil
+}
+
+func (p *packer) bundleOptions() error {
+	if p.macHelpers != "" {
+		if p.goos != "darwin" {
+			return errors.New("-mac-helpers requires a darwin target")
+		}
+		var err error
+		p.macHelpers, err = filepath.Abs(expandHome(p.macHelpers))
+		if err != nil {
+			return err
+		}
+	}
+	if !p.bundleOnly {
+		return nil
+	}
+	if p.goos != "darwin" || p.selfTest || p.dmg || p.identity != "" || p.x4.requireSigning {
+		return errors.New("-bundle-only requires a darwin target without -self-test, -dmg, a signing identity or -require-signing; final signing and verification belong to the external packager")
+	}
 	return nil
 }
 

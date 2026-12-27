@@ -42,6 +42,9 @@ func (p *packer) x4StageMacHelpers(srv string) error {
 	for _, h := range x4MacHelpers {
 		app, err := p.x4BuildMacHelper(h)
 		if err != nil {
+			if p.macHelpers != "" {
+				return err // An explicit build input must never fall back to a stale checkout app.
+			}
 			prebuilt := filepath.Join(p.repo, h.dir, h.app)
 			if !exists(filepath.Join(prebuilt, "Contents", "Info.plist")) {
 				return fmt.Errorf("%s: %v, and the repo has no prebuilt %s (run `pnpm build:%s` there)", h.app, err, prebuilt, h.dir)
@@ -69,6 +72,22 @@ func (p *packer) x4StageMacHelpers(srv string) error {
 // x4BuildMacHelper runs a helper's build.sh in a copy of its folder and
 // returns the app it made.
 func (p *packer) x4BuildMacHelper(h x4MacHelper) (string, error) {
+	if p.macHelpers != "" {
+		app := filepath.Join(p.macHelpers, h.dir, h.app)
+		if !exists(filepath.Join(app, "Contents", "Info.plist")) {
+			return "", fmt.Errorf("-mac-helpers: missing %s", app)
+		}
+		entries, err := os.ReadDir(filepath.Join(app, "Contents", "MacOS"))
+		if err != nil {
+			return "", fmt.Errorf("-mac-helpers: %s: %w", h.app, err)
+		}
+		for _, entry := range entries {
+			if entry.Type().IsRegular() && x4IsMachO(filepath.Join(app, "Contents", "MacOS", entry.Name())) {
+				return app, nil // k2CheckArch and m12CheckApp also check the staged code.
+			}
+		}
+		return "", fmt.Errorf("-mac-helpers: %s has no Mach-O executable", h.app)
+	}
 	if runtime.GOOS != "darwin" {
 		return "", fmt.Errorf("building it needs macOS (swiftc/clang, lipo, codesign)")
 	}

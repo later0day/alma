@@ -1,0 +1,196 @@
+name: macOS packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, main, 'integrate/full-linux-macos-*']
+    paths:
+      - '.github/workflows/macos-package.yml'
+      - 'desktop-native/**'
+      - 'server-go/**'
+      - 'electron/**'
+      - 'shared/**'
+      - 'scripts/**'
+      - 'caltool/**'
+      - 'simtool/**'
+      - 'haptictool/**'
+      - 'computer-use/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-package-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DO_NOT_TRACK: '1'
+  DISABLE_TELEMETRY: '1'
+  DISABLE_ERROR_REPORTING: '1'
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+  OTEL_SDK_DISABLED: 'true'
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+
+jobs:
+  helpers:
+    name: Compile all macOS helpers on Linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - name: Build the existing Activity helper compiler for the guest
+        working-directory: server-go
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags='-s -w -macos=12.0' -o ../build/tools/activity-helpers ./cmd/activity-helpers
+      - name: Compile all four app helpers and Activity helpers for both architectures
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          prepare-swiftpm: 'false'
+          toolchain-sha256: c04a30720cd197c880d288b67346fccc023b634e8106d0053c4f115c22db745d
+          toolchain-extras-asset: ''
+          timeout: '2100'
+          command: /bin/bash /work/workspace/scripts/ci/build-macos-helpers.sh
+      - name: Preserve helper executable modes and symlinks
+        run: tar -czf build/mac-helpers.tar.gz -C build mac-helpers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-helpers
+          path: build/mac-helpers.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Unmount the guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+  package:
+    name: Package macOS ${{ matrix.arch }} on Linux
+    needs: helpers
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: |
+            desktop-native/go.sum
+            server-go/go.sum
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.4
+          cache: pnpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-helpers
+          path: build
+      - name: Install build dependencies and restore compiled helpers
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/patch-ai-clone.mjs
+          node scripts/fix-node-pty.mjs
+          tar -xzf build/mac-helpers.tar.gz -C build
+      - name: Prepare Linux signing and DMG tools
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          skip-sdk: 'true'
+      - name: Build the complete application with almapack
+        working-directory: desktop-native
+        env:
+          ALMA_NATIVE_IDENTIFIER: dev.alma.ci.full
+          ALMA_SKIP_NOTARIZE: '1'
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 ./cmd/almapack
+          go run ./cmd/almapack -repo .. -target darwin/${{ matrix.arch }} \
+            -fetch-node 22.23.4 -mac-helpers ../build/mac-helpers -bundle-only \
+            -feed-url https://example.invalid/alma-ci/ -out ../build/full-macos
+      - name: Sign the complete app and make ZIP and DMG
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          app-name: Alma
+          bundle-id: dev.alma.ci.full
+          app-bundle: build/full-macos/app/darwin-${{ matrix.arch }}/Alma.app
+          out-dir: build/distribution
+          entitlements: desktop-native/packaging/entitlements.mac.plist
+          archive-format: zip
+          build-dmg: 'true'
+          strip-symbols: 'false'
+          codesign-identity: adhoc
+          notarize: 'false'
+          verify: 'true'
+      - name: Generate and verify update feeds and blockmaps
+        working-directory: desktop-native
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(node -p "JSON.parse(require('fs').readFileSync('../package.json','utf8')).version")
+          go run ./cmd/ci-macos-artifacts -dir ../build/distribution -arch "$TARGET_ARCH" -version "$version"
+          go run ./cmd/almapack -verify ../build/distribution
+          cd ../build/distribution
+          sha256sum ./*.zip ./*.dmg ./*.blockmap ./*.yml > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-full-${{ matrix.arch }}
+          path: |
+            build/distribution/*.zip
+            build/distribution/*.dmg
+            build/distribution/*.blockmap
+            build/distribution/*.yml
+            build/distribution/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  accept:
+    name: Accept full macOS ${{ matrix.arch }} package
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: amd64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-full-${{ matrix.arch }}
+          path: build/accept
+      - name: Verify the final archives, native modules, helpers and three isolated starts
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: python3 scripts/ci/accept-macos-package.py build/accept
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-acceptance-${{ matrix.arch }}
+          path: build/accept/acceptance
+          if-no-files-found: error
+          retention-days: 7

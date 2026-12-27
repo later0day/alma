@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,18 +16,30 @@ import (
 // built from; both recorders use one while its source is theirs and fall
 // back to swiftc otherwise. A build that fails ships without them (the
 // recorder compiles as before), with a warning.
-func (p *packer) ah1StageActivityHelpers(srv string) {
+func (p *packer) ah1StageActivityHelpers(srv string) error {
 	if p.goos != "darwin" {
-		return
+		return nil
 	}
 	out := filepath.Join(srv, "resources", "activity-helpers")
+	if p.macHelpers != "" {
+		from := filepath.Join(p.macHelpers, "activity-helpers", p.goarch)
+		for _, name := range []string{"alma-ocr", "alma-input-monitor", "alma-browser-tab"} {
+			if !x4IsMachO(filepath.Join(from, name)) || !exists(filepath.Join(from, name+".swift")) {
+				return fmt.Errorf("-mac-helpers: missing activity helper %s and its source in %s", name, from)
+			}
+		}
+		if err := os.RemoveAll(out); err != nil {
+			return err
+		}
+		return copyTree(from, out)
+	}
 	if runtime.GOOS != "darwin" {
 		logf("warning: the Activity Recorder's helpers need macOS (swiftc) to build; shipping without them")
-		return
+		return nil
 	}
 	if err := os.RemoveAll(out); err != nil {
 		logf("warning: activity helpers: %v", err)
-		return
+		return nil
 	}
 	env := []string{"GOTOOLCHAIN=" + runtime.Version(), "CGO_ENABLED=0"}
 	err := command(filepath.Join(p.repo, "server-go"), env, "go", "run", "./cmd/activity-helpers",
@@ -34,7 +47,8 @@ func (p *packer) ah1StageActivityHelpers(srv string) {
 	if err != nil {
 		os.RemoveAll(out)
 		logf("warning: the Activity Recorder's helpers do not build (%v); shipping without them", err)
-		return
+		return nil
 	}
 	logf("Staged %s", filepath.Join("alma-server", "resources", "activity-helpers"))
+	return nil
 }
