@@ -127,7 +127,8 @@ jobs:
           go run ./cmd/almapack -repo .. -target darwin/${{ matrix.arch }} \
             -fetch-node 22.23.4 -mac-helpers ../build/mac-helpers -bundle-only \
             -feed-url https://example.invalid/alma-ci/ -out ../build/full-macos
-          echo "ALMA_CI_VERSION=$(node -p \"JSON.parse(require('fs').readFileSync('../package.json','utf8')).version\")" >> "$GITHUB_ENV"
+          version=$(node -p 'JSON.parse(require("fs").readFileSync("../package.json","utf8")).version')
+          echo "ALMA_CI_VERSION=$version" >> "$GITHUB_ENV"
       - name: Sign the complete app and make ZIP and DMG
         uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
         with:
