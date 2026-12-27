@@ -480,6 +480,16 @@ func TestLanDirectFallsBackWhenPreferredPortTaken(t *testing.T) {
 
 func TestLanDirectFirewallStore(t *testing.T) {
 	lanFixture(t)
+	// Start checks the firewall asynchronously. Give that initial check a
+	// visible result and wait for it before testing explicit stored replies;
+	// its late empty result must not race this fixture's manual write.
+	previousConf := ufwConfPath
+	t.Cleanup(func() { ufwConfPath = previousConf })
+	goos = "linux"
+	ufwConfPath = filepath.Join(t.TempDir(), "ufw.conf")
+	if err := os.WriteFile(ufwConfPath, []byte("ENABLED=yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l := NewLanDirect(LanDirectConfig{Code: "c", Log: &Logger{}})
 	if _, _, ok := l.FirewallTarget(); ok {
 		t.Fatal("target before start")
@@ -488,11 +498,18 @@ func TestLanDirectFirewallStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for l.Firewall() != "ufw" {
+		if time.Now().After(deadline) {
+			t.Fatal("the startup firewall check did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	port, inst, ok := l.FirewallTarget()
 	if !ok || port != l.Port() {
 		t.Fatal("target")
 	}
-	if l.StoreFirewall(inst+1, "windows") || l.Firewall() != "" {
+	if l.StoreFirewall(inst+1, "windows") || l.Firewall() != "ufw" {
 		t.Fatal("another server's result was stored")
 	}
 	if !l.StoreFirewall(inst, "windows") || l.Firewall() != "windows" {
