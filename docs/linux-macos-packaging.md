@@ -10,6 +10,10 @@ scripts inside iDroid/Xcode, and runs the existing Activity helper compiler
 for both architectures. A tar artifact preserves executable modes. Action
 and Xcode archive hashes are pinned in the workflow.
 
+The helper tar is cached only by the exact workflow, helper sources,
+server-Go sources and desktop toolchain configuration. An input change
+invalidates it; final package/native acceptance is never cached.
+
 `almapack -bundle-only -target darwin/arm64 -mac-helpers DIR` stages the
 complete application, including the fetched target Node runtime, runtime
 dependencies, workers, Go backend, Web UI and vendor tools. All architecture
@@ -54,7 +58,9 @@ Web UI and vendor resources. The bundled Node loads SQLite and sqlite-vec,
 draws through canvas, processes an image with sharp, imports ONNX and
 transformers, loads Whisper, and starts a real PTY. Three isolated packaged
 app self-tests start the bundled backend with eager Node, check all worker
-bundles and Whisper, then stop their owned processes. HOME, temporary
+bundles and Whisper, then stop their owned processes. The second round
+disables Go's health route so the request must reach the real Node backend
+through Go's proxy; Go-only readiness cannot satisfy that check. HOME, temporary
 storage and ports are isolated; no existing Alma data or signing identity
 is used.
 

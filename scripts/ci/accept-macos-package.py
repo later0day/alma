@@ -121,14 +121,21 @@ def main():
                      XDG_CONFIG_HOME=str(home / '.config'), XDG_DATA_HOME=str(home / '.local/share'),
                      ALMA_SELFTEST_DATA_DIR=str(sandbox), ALMA_SELFTEST_REPORT=str(report),
                      ALMA_NATIVE_PREFS=str(sandbox / 'prefs.json'), ALMA_GO_LAZY_NODE='0')
+        # A Go health reply alone does not prove the Node child finished
+        # booting. Round 2 must proxy this request to the real bundled Node.
+        trial['ALMA_GO_ROUTES'] = '-health' if number == 2 else 'all'
         run([ui, '--self-test'], 'complete-bundle-start-' + str(number), env=trial, cwd=sandbox, timeout=110)
         data = json.loads(report.read_text())
         assert data['ok'] and data['server']['bundled'], data
         assert data['health']['status'] == 200, data
-        assert data['health']['body']['goVersion'] == version, data
+        if number == 2:
+            assert 'goVersion' not in data['health']['body'], data
+        else:
+            assert data['health']['body']['goVersion'] == version, data
         assert data['health']['body']['version'] == version, data
         assert data['whisper']['loaded'] and len(data['serverWorkers']) == 7, data
-        reports.append({'round': number, 'startupMs': data['startupMs'], 'port': data['port'], 'ok': True})
+        reports.append({'round': number, 'startupMs': data['startupMs'], 'port': data['port'],
+                        'healthBackend': 'Node through Go proxy' if number == 2 else 'Go', 'ok': True})
         for _ in range(20):
             with socket.socket() as connection:
                 if connection.connect_ex(('127.0.0.1', data['port'])) != 0:
