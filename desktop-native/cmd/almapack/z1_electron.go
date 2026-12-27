@@ -442,12 +442,14 @@ func z1SquirrelStub(dir string) error {
 	return os.WriteFile(filepath.Join(res, "ShipIt"), []byte(z1ShipIt), 0o755)
 }
 
-// z1ShipIt opens the app holding it: $0 is
-// <app>/Contents/Frameworks/Squirrel.framework/Resources/ShipIt.
+// z1ShipIt opens the app holding it through either the legacy Frameworks
+// entry or its resolved Resources target (z1_squirrel_resources.go).
 const z1ShipIt = `#!/bin/sh
 # Alma (native): Squirrel.Mac's ShipIt runs this to relaunch Alma after
 # installing the update over Electron Alma (cmd/almapack/z1_electron.go).
-exec /usr/bin/open "${0%/Contents/Frameworks/*}"
+app="${0%/Contents/Frameworks/*}"
+if [ "$app" = "$0" ]; then app="${0%/Contents/Resources/Squirrel.framework/*}"; fi
+exec /usr/bin/open "$app"
 `
 
 const z1SquirrelPlist = `<?xml version="1.0" encoding="UTF-8"?>

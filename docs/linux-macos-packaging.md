@@ -40,6 +40,11 @@ existing behavior when these flags are absent.
 
 The pinned Linux packaging Action signs the intermediate app with the
 existing entitlements, then produces ZIP and DMG files.
+External bundles keep Squirrel's script-only relaunch stand-in under
+`Contents/Resources`, with a relative link at the original Frameworks path.
+This lets cross-platform signing seal its bytes as resources while keeping
+Electron's old update/relaunch entry functional. Native packaging without
+`-bundle-only` keeps its existing framework layout.
 `cmd/ci-macos-artifacts` uses Alma's own update feed and blockmap code for
 the final bytes; `almapack -verify` validates that directory. Artifact
 names use Alma's normal update naming. CI uses a distinct bundle identifier
@@ -63,6 +68,11 @@ disables Go's health route so the request must reach the real Node backend
 through Go's proxy; Go-only readiness cannot satisfy that check. HOME, temporary
 storage and ports are isolated; no existing Alma data or signing identity
 is used.
+
+The acceptance matrix uses the stable `macos-26` and `macos-26-intel`
+runner labels. A hosted-runner acquisition failure is infrastructure failure;
+it does not count as successful acceptance. The existing macOS 15 regression
+jobs remain independent.
 
 These CI artifacts use ad hoc signing. Developer ID signing, notarization,
 Gatekeeper distribution acceptance, native UI behavior, Simulator runtime,

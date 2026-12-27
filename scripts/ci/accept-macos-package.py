@@ -66,8 +66,12 @@ def main():
     node = server / 'runtime/alma-server'
     go = server / 'go/alma-server'
     for name, binary in [('UI', ui), ('Node', node), ('Go', go)]:
-        run(['/usr/bin/lipo', '-verify_arch', cpu, binary], 'arch-' + name)
+        run(['/usr/bin/lipo', binary, '-verify_arch', cpu], 'arch-' + name)
     run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '--verbose=2', app], 'full-app-signature')
+    legacy = app / 'Contents/Frameworks/Squirrel.framework'
+    assert legacy.is_symlink() and os.readlink(legacy) == '../Resources/Squirrel.framework'
+    shipit = legacy / 'Resources/ShipIt'
+    assert shipit.is_file() and os.access(shipit, os.X_OK), 'legacy update relaunch entry missing'
     entitlements = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', node], 'Node-entitlements')
     assert plistlib.loads(entitlements)['com.apple.security.cs.allow-jit'] is True
     resources = server / 'resources'
@@ -75,12 +79,12 @@ def main():
         helper = resources / name
         meta = plistlib.loads((helper / 'Contents/Info.plist').read_bytes())
         binary = helper / 'Contents/MacOS' / meta['CFBundleExecutable']
-        run(['/usr/bin/lipo', '-verify_arch', cpu, binary], 'helper-arch-' + name)
+        run(['/usr/bin/lipo', binary, '-verify_arch', cpu], 'helper-arch-' + name)
         run(['/usr/bin/codesign', '--verify', '--strict', helper], 'helper-signature-' + name)
     for name in ['alma-ocr', 'alma-input-monitor', 'alma-browser-tab']:
         binary = resources / 'activity-helpers' / name
         assert binary.with_name(name + '.swift').stat().st_size > 0
-        run(['/usr/bin/lipo', '-verify_arch', cpu, binary], 'activity-arch-' + name)
+        run(['/usr/bin/lipo', binary, '-verify_arch', cpu], 'activity-arch-' + name)
         run(['/usr/bin/codesign', '--verify', '--strict', binary], 'activity-signature-' + name)
     assert (server / 'caltool/CalTool.app').resolve() == (resources / 'CalTool.app').resolve()
     assert (resources / 'web/index.html').is_file()

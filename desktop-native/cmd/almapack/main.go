@@ -175,6 +175,11 @@ func run() error {
 		}
 	}
 	if p.bundleOnly {
+		if p.z1.takeover {
+			if err := z1SquirrelResourceLayout(app); err != nil {
+				return err
+			}
+		}
 		logf("Bundle prepared at %s; external signing, signature verification and release packaging are required", app)
 		return nil
 	}

@@ -32,6 +32,23 @@ addons ship their prebuilds in npm packages. A post-prune check rejects
 ELF or other non-Mach-O `.node` / `.dylib` files before signing, in addition
 to the existing target architecture check and real-Mac load acceptance.
 
+Both Linux packaging jobs initially passed while Apple's strict verifier
+rejected the actual artifact: rcodesign omitted the script-only Squirrel
+framework from the outer Frameworks seal. The external bundle now moves
+that generated stand-in under Resources and keeps a relative Frameworks
+link. The legacy and resolved script paths both reopen the containing app.
+The same rcodesign version used by CI was exercised on a downloaded artifact
+copy on a real Mac: deep/strict verification passes, changing the script is
+rejected, all ten native-module/PTY checks pass, and three isolated bundled
+starts pass, including Node readiness through the Go proxy. No local
+Developer ID or fixed Preview identity is used for this ad hoc validation.
+
+The acceptance script also had `lipo -verify_arch` arguments in the wrong
+order: Apple treats every following argument as an architecture, including
+the executable path. Put the input path first. The hosted macOS 15 jobs
+were separately cancelled by GitHub before acquiring a runner; this was not
+a code or test pass. The next full acceptance uses stable macOS 26 pools.
+
 ## Additional local regressions found while integrating upstream
 
 Two Herdr fixtures were not isolated from a developer's running agents:
@@ -50,6 +67,13 @@ it now captures the hook before launching the goroutine. The hanging-RTK
 fixture uses an atomic call count and waits for its released worker before
 restoring hooks. The two existing regressions passed twenty consecutive
 race-instrumented iterations after the repair.
+
+The LAN firewall store fixture could manually store its test result before
+the asynchronous startup check finished; the latter then overwrote it.
+The fixture now supplies a visible fake startup result and waits for that
+check before exercising wrong-instance and current-instance writes. No
+production firewall behavior changes. One hundred race-instrumented
+repetitions and the complete server-Go suite passed with the fixture fix.
 
 The broad desktop rendering suite is not the existing CI fence suite.
 Its guide/button static guards also fail on the original local base
