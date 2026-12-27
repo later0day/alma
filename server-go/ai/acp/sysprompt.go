@@ -273,7 +273,10 @@ func (m *Model) replaceUnpromptedCodexSession(ctx context.Context, conn *ClientS
 	m.sessionID, m.sessionResponse, m.resumed = newID, resp, false
 	m.currentModelID, m.currentModeID = sessionConfigModelID(resp), modes.GetString("currentModeId")
 	m.mu.Unlock()
-	if modelID != "" && modelID != m.CurrentModelID() {
+	// The id the first session opened with is nobody's choice (Codex spells it
+	// "model[effort]"): only a model set since is put back.
+	opened, _ := mustGet(oldResponse, "models").(*jsjson.Object)
+	if modelID != "" && modelID != opened.GetString("currentModelId") && modelID != m.CurrentModelID() {
 		if err := m.SetModel(ctx, modelID); err != nil {
 			return true, err
 		}

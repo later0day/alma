@@ -49,6 +49,10 @@ struct ComposerView: View {
     /// `UITextViewDelegate` (`editing`), since `@FocusState` does not track a
     /// field inside `safeAreaBar` on iOS 26.1+.
     @State private var focusRequest = 0
+    /// The blank of a prompt just picked, for the field to select, or where
+    /// the caret goes after a pick with text behind it.
+    @State private var pickSelection: FieldSelection?
+    @State private var fieldCaret = FieldCaret()
     @State private var editing = false
     /// Text on the clipboard: with the keyboard up, holding the empty field
     /// is the text view's own long press, which offers Paste; holding talked
@@ -108,6 +112,9 @@ struct ComposerView: View {
     /// Start offset of an `@` run the reader closed or completed: it stays
     /// closed until a new `@` begins.
     @State private var dismissedAtStart: Int?
+    /// Restoring a draft and putting the keyboard away can happen in one
+    /// update. Don't open a list just for the focus loss to dismiss it.
+    @State private var restoredAfterEdit: String?
     /// Start offset of the `/` whose list the reader closed (Esc, a tap
     /// outside): it stays closed until a fresh `/` (ComposerTrigger.open).
     @State private var dismissedSlashStart: Int?
@@ -356,7 +363,7 @@ struct ComposerView: View {
             Haptics.selection()
             if let restored = promptOptimizer.popUndo() {
                 tokens = restored.tokens
-                setText(restored.text)
+                replaceDraft(restored.text)
             }
         } label: {
             Image(systemName: "arrow.uturn.backward")
@@ -387,7 +394,7 @@ struct ComposerView: View {
                 currentText: { text },
                 apply: { optimized, nextTokens in
                     tokens = nextTokens
-                    setText(optimized)
+                    replaceDraft(optimized)
                 }
             )
         } label: {
@@ -514,6 +521,13 @@ struct ComposerView: View {
                     accessibilityLabel: model.editing != nil ? String(localized: "Edit message") : String(localized: "Message Alma"),
                     accessibilityIdentifier: "composerField",
                     focusRequest: focusRequest,
+                    selection: pickSelection,
+                    caret: fieldCaret,
+                    onReplace: { range in
+                        // Trigger offsets count Characters; UIKit counts UTF-16.
+                        if let start = dismissedAtStart, NSLocationInRange(text.prefix(start).utf16.count, range) { dismissedAtStart = nil }
+                        if let start = dismissedSlashStart, NSLocationInRange(text.prefix(start).utf16.count, range) { dismissedSlashStart = nil }
+                    },
                     onBeginEditing: { editing = true },
                     onEndEditing: { editing = false },
                     onReturn: {
@@ -892,7 +906,7 @@ struct ComposerView: View {
                 // The words put here on purpose are not a keyboard's echo.
                 justSent = nil
                 tokens = refs
-                setText(plain)
+                replaceDraft(plain)
                 requestFocus()
             }
         }
@@ -903,10 +917,10 @@ struct ComposerView: View {
             justSent = nil
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 tokens = refs
-                setText(plain)
+                replaceDraft(plain)
             } else {
                 tokens += refs
-                setText(plain + "\n" + text)
+                replaceDraft(plain + "\n" + text)
             }
             attachments = refill.files.map(Self.attachment) + attachments
             requestFocus()
@@ -1188,7 +1202,7 @@ struct ComposerView: View {
         model.cancelEdit()
         setText("")
         tokens = []
-        restoreDraft()
+        restoreDraft(afterEdit: true)
         dismissFocus()
     }
 
@@ -1206,14 +1220,25 @@ struct ComposerView: View {
     }
 
     /// Put the thread's unsent text and attachments back into the field.
-    private func restoreDraft() {
+    private func restoreDraft(afterEdit: Bool = false) {
         guard let draftKey else { return }
         if attachments.isEmpty, let kept = Self.keptAttachments[MacScope.key(draftKey, model.mac)] { attachments = kept }
         guard let saved = ComposerDrafts.load(draftKey, mac: model.mac) else { return }
         let (plain, refs) = ComposerReferences.unmaterialize(saved)
         justSent = nil
         tokens = refs
-        setText(plain)
+        replaceDraft(plain)
+        if afterEdit { restoredAfterEdit = plain }
+    }
+
+    /// A different draft can have an unrelated trigger at the same offset.
+    private func replaceDraft(_ new: String) {
+        dismissedAtStart = nil
+        dismissedSlashStart = nil
+        trigger = nil
+        pickSelection = nil
+        restoredAfterEdit = nil
+        setText(new)
     }
 
     /// A quick phrase picked off Send's hold fills the message, to be read
@@ -1330,7 +1355,7 @@ struct ComposerView: View {
         // in `onChange(of: text)`, so a composer rebuilt before that runs
         // can never restore (`onAppear`) words that were sent.
         if wasEditing {
-            restoreDraft()
+            restoreDraft(afterEdit: true)
         } else if let draftKey {
             ComposerDrafts.save(draftKey, "", mac: model.mac)
             ComposerDrafts.flush()
@@ -1376,7 +1401,7 @@ struct ComposerView: View {
         guard recalled != text else { return }
         justSent = nil
         tokens = []
-        setText(recalled)
+        replaceDraft(recalled)
         Haptics.selection()
     }
 
@@ -1699,15 +1724,13 @@ struct ComposerView: View {
             return
         }
         tokens = ComposerReferences.prune(tokens, in: new)
-        let opened = ComposerTrigger.open(in: new, closedSlash: dismissedSlashStart)
+        let head = restoredAfterEdit == new ? nil : fieldCaret.head(of: new, pending: pickSelection)
+        restoredAfterEdit = nil
+        if let s = pickSelection, s.text != new { pickSelection = nil }
+        let opened = ComposerTrigger.open(in: head ?? "", closedSlash: dismissedSlashStart)
         dismissedSlashStart = opened.closedSlash
-        var next = opened.trigger
-        if case .at(_, let start) = next, start == dismissedAtStart { next = nil }
-        // An `@` run that begins with a picked reference's label is that
-        // reference (plus whatever follows it), not a new search — so text
-        // restored for editing, or typed after a pick, keeps the panel closed.
-        if case .at(let query, _) = next, tokens.contains(where: { query == $0.label || query.hasPrefix($0.label + " ") }) { next = nil }
-        if case .at = next {} else { dismissedAtStart = nil }
+        let (next, closedAt) = ComposerTrigger.openAt(opened.trigger, closedAt: dismissedAtStart, labels: tokens.map(\.label))
+        dismissedAtStart = closedAt
         if next != trigger { trigger = next }
         switch next {
         case .slash:
@@ -1735,12 +1758,17 @@ struct ComposerView: View {
         searching = false
     }
 
-    /// Replace the run the trigger covers (from its `/` or `@` to the end).
+    /// Replace the run the trigger covers (from its `/` or `@` to the caret).
     private func replaceRun(with replacement: String) {
         guard let trigger else { return }
-        let chars = Array(text)
-        let head = String(chars[..<min(trigger.start, chars.count)])
-        setText(head + replacement)
+        let (head, tail) = trigger.around(text)
+        setText(head + replacement, before: tail)
+    }
+
+    /// A pick with text behind it: the caret goes between the two.
+    private func setText(_ head: String, before tail: String) {
+        setText(ComposerTrigger.join(head, tail))
+        if !tail.isEmpty { pickSelection = FieldSelection(text: text, range: NSRange(location: head.utf16.count, length: 0)) }
     }
 
     private func loadCatalog() {
@@ -1783,25 +1811,29 @@ struct ComposerView: View {
 
     private func pickSkill(_ skill: SkillInfo) {
         Haptics.selection()
-        let base = { () -> String in
-            guard let trigger else { return text }
-            return String(Array(text)[..<min(trigger.start, text.count)])
-        }()
-        if ComposerSkills.contains(base, skill: skill) {
-            setText(ComposerSkills.remove(base, skill: skill))
-        } else {
-            let sep = base.isEmpty || base.last!.isWhitespace ? "" : " "
-            setText(base + sep + ComposerSkills.token(for: skill) + " ")
-        }
+        let (base, tail) = trigger?.around(text) ?? (text, "")
+        let picked = ComposerSkills.toggle(skill, head: base, tail: tail)
+        setText(picked.head, before: picked.tail)
         Task { await model.toggleSkill(skill.id) }
     }
 
-    /// A saved prompt is sent as the message, as the desktop does.
+    /// A saved prompt is sent as the message. One with a {{blank}} stays in
+    /// the field, its first blank selected to type over, as on the desktop
+    /// (Discord: IceCodeNew). So does one picked inside a draft: what
+    /// follows the caret may have blanks of its own.
     private func pickPrompt(_ prompt: PromptInfo) {
+        // The list closes with the pick; a second tap while it slides away
+        // would send the draft with its blank unfilled.
+        guard let run = trigger else { return }
         Haptics.selection()
-        replaceRun(with: prompt.content)
-        trigger = nil
-        primaryAction()
+        let picked = PickedPrompt(prompt, in: text, at: run)
+        for r in picked.references where !tokens.contains(r) { tokens.append(r) }
+        setText(picked.text)
+        trigger = picked.run
+        closeTrigger()
+        guard let blank = picked.blank else { return primaryAction() }
+        pickSelection = blank
+        requestFocus()
     }
 
     /// A plugin's command runs on the computer; what is typed stays, as on the desktop.
@@ -2109,7 +2141,7 @@ struct CameraPicker: UIViewControllerRepresentable {
 @MainActor enum TextComposition {
     private static weak var found: UIResponder?
 
-    private static var firstResponder: UIResponder? {
+    static var firstResponder: UIResponder? {
         found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.alma_reportFirstResponder), to: nil, from: nil, for: nil)
         return found

@@ -11,7 +11,35 @@ import (
 	"github.com/yetone/alma/server-go/ai/jsjson"
 )
 
+// setStoppedPromptWait makes the wait after Stop short enough for a test.
+func setStoppedPromptWait(t *testing.T, d time.Duration) {
+	old := stoppedPromptWait
+	stoppedPromptWait = d
+	t.Cleanup(func() { stoppedPromptWait = old })
+}
+
+// The agent ends the stopped prompt a moment after session/cancel: the next
+// message goes to that same agent, which still has the conversation.
+func TestStopResumeKeepsAnAgentThatStops(t *testing.T) {
+	r := newRig(t)
+	r.m.d.CancelGrace = -1
+	old := r.session("chat")
+	started, finish, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = r.m.Prompt(context.Background(), old, "old", func() (any, error) { close(started); <-finish; return nil, nil })
+	}()
+	<-started
+	old.Guard.Cancel()
+	time.AfterFunc(100*time.Millisecond, func() { close(finish) })
+	if next := r.session("chat"); next != old {
+		t.Fatal("an agent that ended its stopped prompt was replaced")
+	}
+	<-done
+}
+
 func TestStopResumeReplacesDrainingSession(t *testing.T) {
+	setStoppedPromptWait(t, 20*time.Millisecond)
 	for _, soft := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop", true: "steer"}[soft], func(t *testing.T) {
 			r := newRig(t)

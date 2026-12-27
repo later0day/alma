@@ -118,6 +118,15 @@ type Session struct {
 	// ctxUsed is the agent's last usage_update.used (g_compactguard.go).
 	ctxUsed   int
 	ctxUsedOK bool
+	// liveCtxUsed is the latest matching main-session usage_update.used (never a child's).
+	liveCtxUsed int
+}
+
+// LiveContextUsed returns the latest matching main-session usage_update.used.
+func (s *Session) LiveContextUsed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveCtxUsed
 }
 
 // CurrentModelID is Alma's id of the model the session runs.
@@ -282,6 +291,10 @@ func (c SessionConfig) sameAgent(o SessionConfig) bool {
 		strings.Join(c.AdditionalDirectories, "\x00") == strings.Join(o.AdditionalDirectories, "\x00")
 }
 
+// stoppedPromptWait is how long a turn sent after Stop waits for the stopped
+// prompt to end in the agent before a fresh agent takes over.
+var stoppedPromptWait = 3 * time.Second
+
 // GetOrCreate is getOrCreateSession: the thread's agent for providerID,
 // reused unless its cwd or API-provider env changed.
 func (m *Manager) GetOrCreate(threadID, providerID string, cfg SessionConfig) (*Session, error) {
@@ -297,6 +310,12 @@ func (m *Manager) GetOrCreate(threadID, providerID string, cfg SessionConfig) (*
 		} else if pre != nil {
 			cfg.CompactionMark = pre.Config.CompactionMark
 		}
+	}
+	// Send right after Stop: the agent is most often still ending the stopped
+	// prompt. Replacing it at once lost its context, its cache and its
+	// background tasks, so it gets a moment first.
+	if pre != nil && pre.Guard != nil && pre.secretsStamp == stamp && pre.Config.sameAgent(cfg) {
+		pre.Guard.waitCancelled(stoppedPromptWait)
 	}
 	m.mu.Lock()
 	if ex := m.sessions[key]; ex != nil {
@@ -323,6 +342,12 @@ func (m *Manager) GetOrCreate(threadID, providerID string, cfg SessionConfig) (*
 		}
 		if compacted {
 			m.d.Log("[ACP] Alma compacted the thread; starting a fresh session with the compacted history (%s)", key)
+		}
+		if stopping {
+			m.d.Log("[ACP] The stopped prompt is still running in the agent; starting a fresh one (%s)", key)
+		}
+		if disconnected {
+			m.d.Log("[ACP] The agent's connection is closed; starting it again (%s)", key)
 		}
 		if secretsChanged {
 			m.d.Log("[ACP] Injected secrets changed, recreating session (%s)", key)

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import readline from 'node:readline';
 import { gunzipSync } from 'node:zlib';
 import daemonSource from './alma-remote-daemon.mjs?raw';
-import { buildSshArgs, sshBin, getRemoteHost, classifySshError, execOnHost, reportHostStatus, resetControlMaster } from './remoteHostService';
+import { buildSshArgs, sshBin, getRemoteHost, classifySshError, execOnHost, reportHostStatus, resetControlMaster, type SshShare } from './remoteHostService';
 import { shq } from './sshConfig';
 import { FIND_RUNTIME, PROVISION_RUNTIME } from './findRuntime';
 
@@ -100,8 +100,8 @@ class RemoteDaemon {
         try {
             await this.startOnce();
         } catch (error) {
-            // Each helper owns an independent connection. Retry its startup
-            // without resetting a shared master that may carry live chats.
+            // One retry on a connection of its own: the shared one may be dead,
+            // but it may also carry live chats, so it is left alone.
             // A host with no runtime gets a private Node in ~/.cache/alma
             // (PROVISION_RUNTIME) and one more start; when that cannot be done
             // the no-runtime message stands.
@@ -113,15 +113,16 @@ class RemoteDaemon {
             }
             if (this.child) this.retire(this.child, error instanceof Error ? error : new Error(String(error)));
             console.log(`[Remote] Daemon start failed (${error instanceof Error ? error.message : error}) — retrying with a fresh SSH connection`);
-            await this.startOnce();
+            await this.startOnce(true);
         }
     }
 
-    private async startOnce(): Promise<void> {
-        await this.ensureUploaded();
+    private async startOnce(alone = false): Promise<void> {
+        const share: SshShare = { independent: true, alone };
+        await this.ensureUploaded(share);
         const host = getRemoteHost(this.hostId);
         const runScript = `${FIND_RUNTIME}; [ -n "$RUNTIME" ] || { echo __ALMA_NO_RUNTIME__ >&2; exit 95; }; exec "$RUNTIME" ${REMOTE_DAEMON_PATH} --stdio`;
-        const child = spawn(sshBin(), [...buildSshArgs(host, { independent: true }), host.sshTarget, `sh -lc ${shq(runScript)}`], {
+        const child = spawn(sshBin(), [...buildSshArgs(host, share), host.sshTarget, `sh -lc ${shq(runScript)}`], {
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
         });
@@ -241,10 +242,10 @@ class RemoteDaemon {
         return false;
     }
 
-    private async ensureUploaded(): Promise<void> {
+    private async ensureUploaded(share: SshShare): Promise<void> {
         const check = await execOnHost(this.hostId, `[ -f ${REMOTE_DAEMON_PATH} ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__`, {
             timeoutMs: 20_000,
-            independent: true,
+            ...share,
         });
         if (check.stdout.includes('__ALMA_PRESENT__')) return;
         const upload = await execOnHost(
@@ -253,7 +254,7 @@ class RemoteDaemon {
             {
                 stdin: daemonSource,
                 timeoutMs: 30_000,
-                independent: true,
+                ...share,
             }
         );
         if (upload.exitCode !== 0) {

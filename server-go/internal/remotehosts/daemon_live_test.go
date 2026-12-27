@@ -9,7 +9,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -27,6 +30,34 @@ func TestLiveRemoteTreeTimeoutIsolation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("SIGSTOP fault injection requires Unix")
 	}
+	// A multiplexed ssh client hands its stdio descriptors to ControlMaster.
+	// Stopping that client does not stop the RPC stream. Relay only this
+	// test's stdout so SIGSTOP pauses its own data path even when the real
+	// connection is shared; the app's master and agents are left running.
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("the opt-in SSH fault fixture needs python3 for its local relay")
+	}
+	ssh, err := exec.LookPath(sshBin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := filepath.Join(t.TempDir(), "ssh-relay")
+	program := fmt.Sprintf(`#!%s
+import os, subprocess, sys
+p = subprocess.Popen([%q] + sys.argv[1:], stdin=sys.stdin, stdout=subprocess.PIPE, stderr=sys.stderr)
+while True:
+    chunk = os.read(p.stdout.fileno(), 65536)
+    if not chunk:
+        break
+    sys.stdout.buffer.write(chunk)
+    sys.stdout.buffer.flush()
+sys.exit(p.wait())
+`, python, ssh)
+	if err := os.WriteFile(relay, []byte(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALMA_SSH_BIN", relay)
 	db := routetest.DB(t, sshSchema)
 	if _, err := db.Exec(`INSERT INTO remote_hosts VALUES ('live','live',?,NULL,NULL,'manual','x','x')`, target); err != nil {
 		t.Fatal(err)

@@ -523,3 +523,27 @@ func TestSystemPromptClaudeMeta(t *testing.T) {
 		}
 	})
 }
+
+// Nobody picked a model: the decorated id the first session opened with is
+// not put back (it would reset the thinking depth, and Codex refuses one that
+// is not in its list, which failed every turn of the chat).
+func TestCodexWarmSessionKeepsTheModelItOpenedWith(t *testing.T) {
+	a := newFakeAgent()
+	a.initResult = agentInit("@agentclientprotocol/codex-acp", true)
+	created := 0
+	a.newSession = func(_ *jsjson.Object) any {
+		created++
+		return jsjson.Obj("sessionId", fmt.Sprintf("sess-%d", created),
+			"models", jsjson.Obj("currentModelId", "my-own[high]", "availableModels", []any{jsjson.Obj("modelId", "default[high]")}),
+			"configOptions", []any{jsjson.Obj("id", "model", "category", "model", "currentValue", "my-own")})
+	}
+	m := agyModel(t, a, Settings{SystemPromptAppend: true})
+	defer m.ForceCleanup()
+	if _, err := m.InitSession(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	streamTurn(t, m, sysTurn("Alma instructions", userMsg("question")))
+	if created != 2 || countMethod(a, MethodSessionSetModel) != 0 || lastPrompt(a) != `[{"type":"text","text":"question"}]` {
+		t.Fatalf("created %d sessions, methods %v, prompt %s", created, a.methods(), lastPrompt(a))
+	}
+}

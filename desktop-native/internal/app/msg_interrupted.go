@@ -4,27 +4,39 @@ package app
 // restart: generation_error is transient, turnEndReason lives with the reply.
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/yetone/alma/desktop-native/internal/api"
 	"github.com/yetone/alma/desktop-native/internal/i18n"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
-func msgInterruptedText(m *api.Message, streaming bool) string {
+// msgInterruptedText is the notice, or "" where it has nothing to add: a
+// reply the person already answered, one whose error card is still up
+// (ts.lastError), and a genfail- row, which is itself the error.
+func msgInterruptedText(ts *threadState, m *api.Message, streaming bool) string {
 	if streaming || m.Role() != "assistant" {
 		return ""
 	}
 	if msgMetaBool(m, "stopped") {
 		return i18n.T("chat.responseStopped", "Response stopped. The content above may be incomplete; send a message to continue.")
 	}
-	if metaString(m, "turnEndReason") != "error" {
+	if metaString(m, "turnEndReason") != "error" ||
+		ts.lastError != "" || strings.HasPrefix(m.Message.ID, "genfail-") {
 		return ""
+	}
+	if ts.data == nil {
+		return ""
+	}
+	if n := len(ts.data.Messages); n == 0 || ts.data.Messages[n-1].ID != m.ID {
+		return "" // the chat went on
 	}
 	return i18n.T("chat.responseInterrupted", "Response interrupted. The content above may be incomplete; send another message to continue.")
 }
 
-func msgInterrupted(c *ui.Context, p *theme.Palette, m *api.Message, streaming bool) {
-	text := msgInterruptedText(m, streaming)
+func msgInterrupted(c *ui.Context, p *theme.Palette, ts *threadState, m *api.Message, streaming bool) {
+	text := msgInterruptedText(ts, m, streaming)
 	if text == "" {
 		return
 	}

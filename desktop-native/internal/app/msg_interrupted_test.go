@@ -8,12 +8,17 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/i18n"
 )
 
+// miState is a thread that ends with m.
+func miState(m api.Message) *threadState {
+	return &threadState{id: "t1", data: &api.ThreadWithMessages{Messages: []api.Message{m}}}
+}
+
 func TestMsgInterruptedPersistsWithPartialReply(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLanguage("en") })
 	for _, lang := range []string{"en", "zh-CN", "ja", "ru"} {
 		i18n.SetLanguage(lang)
 		m := makeMsg(t, "partial", []api.Part{{Type: "text", Text: "partial reply"}}, map[string]any{"turnEndReason": "error"})
-		if text := msgInterruptedText(&m, false); text == "" || (lang == "zh-CN" && !strings.Contains(text, "回复已中断")) {
+		if text := msgInterruptedText(miState(m), &m, false); text == "" || (lang == "zh-CN" && !strings.Contains(text, "回复已中断")) {
 			t.Fatalf("%s: missing interruption notice: %q", lang, text)
 		}
 		if m.Message.Parts[0].Text != "partial reply" {
@@ -33,9 +38,33 @@ func TestMsgInterruptedDoesNotLabelSuccessfulOrStreamingReplies(t *testing.T) {
 		if tc.user {
 			m.Message.Role = "user"
 		}
-		if got := msgInterruptedText(&m, tc.streaming); got != "" {
+		if got := msgInterruptedText(miState(m), &m, tc.streaming); got != "" {
 			t.Errorf("%+v: unwanted interruption: %s", tc, got)
 		}
+	}
+}
+
+// The notice says something new, or nothing: not beside the error card, not
+// under a row that is itself the error, not on a reply the chat went on from.
+func TestMsgInterruptedSaysItOnce(t *testing.T) {
+	bad := map[string]any{"turnEndReason": "error"}
+	m := makeMsg(t, "partial", nil, bad)
+	if msgInterruptedText(miState(m), &m, false) == "" {
+		t.Fatal("no notice on the last reply")
+	}
+	card := miState(m)
+	card.lastError = "ACP connection closed"
+	if got := msgInterruptedText(card, &m, false); got != "" {
+		t.Errorf("beside the error card: %q", got)
+	}
+	on := miState(m)
+	on.data.Messages = append(on.data.Messages, makeMsg(t, "next", nil, nil))
+	if got := msgInterruptedText(on, &m, false); got != "" {
+		t.Errorf("on an answered reply: %q", got)
+	}
+	g := makeMsg(t, "genfail-1766", nil, bad)
+	if got := msgInterruptedText(miState(g), &g, false); got != "" {
+		t.Errorf("under a genfail row: %q", got)
 	}
 }
 
@@ -45,12 +74,29 @@ func TestMsgStoppedReplyHasPersistentNotice(t *testing.T) {
 		i18n.SetLanguage(lang)
 		// Historic rows have only stopped:true, without turnEndReason.
 		m := makeMsg(t, "partial", []api.Part{{Type: "text", Text: "unfinished"}}, map[string]any{"stopped": true})
-		text := msgInterruptedText(&m, false)
+		text := msgInterruptedText(miState(m), &m, false)
 		if text == "" || (lang == "zh-CN" && !strings.Contains(text, "已停止")) {
 			t.Fatalf("%s: no stopped notice for saved row: %q", lang, text)
 		}
 		if m.Message.Parts[0].Text != "unfinished" {
 			t.Fatal("stopped notice changed the saved answer")
 		}
+	}
+}
+
+func TestMsgStoppedNoticeSurvivesErrorCardAndContinuation(t *testing.T) {
+	i18n.SetLanguage("en")
+	t.Cleanup(func() { i18n.SetLanguage("en") })
+	m := makeMsg(t, "stopped", []api.Part{{Type: "text", Text: "unfinished"}}, map[string]any{
+		"stopped": true, "turnEndReason": "error",
+	})
+	ts := miState(m)
+	ts.lastError = "ACP connection closed"
+	ts.data.Messages = append(ts.data.Messages, makeMsg(t, "next", nil, nil))
+	if got := msgInterruptedText(ts, &m, false); !strings.Contains(got, "Response stopped") {
+		t.Fatalf("saved stop notice was hidden by error deduplication: %q", got)
+	}
+	if m.Message.Parts[0].Text != "unfinished" {
+		t.Fatal("notice changed the saved answer")
 	}
 }

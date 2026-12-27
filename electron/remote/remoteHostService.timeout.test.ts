@@ -111,16 +111,21 @@ describe.skipIf(process.platform === 'win32')('remote host ssh timeouts', () => 
         );
     });
 
-    it('keeps the shared master alive when an independent file-helper command times out', async () => {
+    it("a file helper's timeout leaves the shared connection open, and only its retry signs in alone", async () => {
         fs.writeFileSync(master, '');
-        fs.writeFileSync(log, '');
         sshTimeouts.signInGraceMs = 0;
         try {
-            await expect(execOnHost('slow', 'true', { timeoutMs: 50, independent: true })).rejects.toThrow('timed out');
-            expect(fs.existsSync(master)).toBe(true);
-            const args = fs.readFileSync(log, 'utf8');
-            expect(args).toContain('ControlMaster=no -o ControlPath=none -p 2222');
-            expect(args).not.toContain('-O ');
+            for (const alone of [false, true]) {
+                fs.writeFileSync(log, '');
+                const err = await execOnHost('slow', 'true', { timeoutMs: 50, independent: true, alone }).catch(e => e as Error);
+                expect(String(err)).toContain('timed out');
+                expect(String(err)).not.toContain('reset the connection');
+                expect(fs.existsSync(master)).toBe(true);
+                const args = fs.readFileSync(log, 'utf8');
+                expect(args.includes('ControlMaster=no -o ControlPath=none -p 2222')).toBe(alone);
+                expect(args.includes('ControlMaster=auto')).toBe(!alone);
+                expect(args).not.toContain('-O exit');
+            }
         } finally {
             sshTimeouts.signInGraceMs = 1500;
         }

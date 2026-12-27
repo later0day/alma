@@ -10,7 +10,7 @@ vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
 vi.mock('./remoteHostService', () => ({
     sshBin: () => 'ssh',
     getRemoteHost: (id: string) => ({ id, name: id, sshTarget: id }),
-    buildSshArgs: vi.fn(() => ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']),
+    buildSshArgs: vi.fn(() => []),
     classifySshError: (s: string) => s,
     execOnHost: vi.fn(async () => ({ stdout: '__ALMA_PRESENT__', stderr: '', exitCode: 0 })),
     reportHostStatus: vi.fn(),
@@ -93,7 +93,7 @@ describe('remote file helper lifetime', () => {
         expect(resetControlMaster).not.toHaveBeenCalled();
     });
 
-    it('starts and provisions helpers using independent SSH, including an automatic startup retry', async () => {
+    it('retries a failed start on a connection of its own, leaving the shared one open', async () => {
         let first = true;
         vi.mocked(execOnHost).mockImplementation(async () => {
             if (first) {
@@ -104,8 +104,12 @@ describe('remote file helper lifetime', () => {
         });
         await expect(getRemoteDaemon('one').call('hello')).resolves.toMatchObject({ home: '/home/me' });
         expect(execOnHost).toHaveBeenCalledTimes(2);
-        for (const call of vi.mocked(execOnHost).mock.calls) expect(call[2]).toMatchObject({ independent: true });
-        expect(buildSshArgs).toHaveBeenCalledWith(expect.anything(), { independent: true });
+        // The first try shares the signed-in connection; only the retry signs in on its own.
+        expect(vi.mocked(execOnHost).mock.calls.map(call => call[2])).toMatchObject([
+            { independent: true, alone: false },
+            { independent: true, alone: true },
+        ]);
+        expect(buildSshArgs).toHaveBeenCalledWith(expect.anything(), { independent: true, alone: true });
         expect(resetControlMaster).not.toHaveBeenCalled();
     });
 

@@ -618,11 +618,11 @@ private struct UserBubble: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Theme.Bubble.user, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                        .sendRippleLeaf()
                         // Hidden while the composer's words fly into it, or
                         // its bubble comes from the queue.
                         .sendFlightTarget(rowID ?? item.id)
                         .bubbleSpot(.chat, rowID ?? item.id, leaves: item.id.hasPrefix("sending-"))
-                        .sendRippleLeaf()
                         .contextMenu { Deferred {
                             let plain = HerdrQuote.plainText(text)
                             if let quote, !item.id.hasPrefix("sending-") {

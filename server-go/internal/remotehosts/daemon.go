@@ -5,7 +5,7 @@ package remotehosts
 // Go keeps its own daemon process per host, next to Node's: the same
 // alma-remote-daemon.mjs (embedded here, pinned to electron/remote by
 // TestDaemonSourceMatchesNode, so both upload one file under one version),
-// independent SSH connections, the same newline-delimited JSON-RPC
+// the same ssh flags and ControlMaster, the same newline-delimited JSON-RPC
 // over ssh stdio. The status transitions daemonManager reports
 // (reportHostStatus) are replayed on Node's remoteHostService (Report).
 
@@ -328,9 +328,11 @@ func (p *daemonProc) rejectPending(err error) {
 	}
 }
 
-// start is start(): one fresh-handshake retry, unless the host has no runtime.
+// start is start(): one retry on a connection of its own, unless the host has
+// no runtime. The shared one may be dead, but it may also carry live chats, so
+// it is left alone.
 func (d *daemon) start() error {
-	err := d.startOnce()
+	err := d.startOnce(false)
 	if err == nil {
 		return nil
 	}
@@ -344,14 +346,14 @@ func (d *daemon) start() error {
 		p := d.proc
 		d.mu.Unlock()
 		d.dropProc(p)
-		return d.startOnce()
+		return d.startOnce(false)
 	}
 	d.mu.Lock()
 	p := d.proc
 	d.mu.Unlock()
 	d.dropProc(p)
 	log.Printf("[Remote] Daemon start failed (%v) — retrying with a fresh SSH connection", err)
-	return d.startOnce()
+	return d.startOnce(true)
 }
 
 // provision runs provisionRuntime on the host: true when a Node is there now.
@@ -375,18 +377,18 @@ func (d *daemon) provision() bool {
 	return true
 }
 
-func (d *daemon) ensureUploaded(h host) error {
+func (d *daemon) ensureUploaded(h host, o sshOptions) error {
 	var st marks
 	defer func() { d.ds.report(d.id, st) }()
 	path := remoteDaemonPath()
-	out, _, _, err := execOnHostRaw(h, "[ -f "+path+" ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__", nil, 20*time.Second, &st, sshOptions{independent: true})
+	out, _, _, err := execOnHostRaw(h, "[ -f "+path+" ] && echo __ALMA_PRESENT__ || echo __ALMA_MISSING__", nil, 20*time.Second, &st, o)
 	if err != nil {
 		return err
 	}
 	if strings.Contains(jsonx.DecodeUTF8(out), "__ALMA_PRESENT__") {
 		return nil
 	}
-	_, errb, code, err := execOnHostRaw(h, `mkdir -p "$HOME"/.cache/alma && cat > `+path+`.tmp && mv `+path+`.tmp `+path, daemonSource, 30*time.Second, &st, sshOptions{independent: true})
+	_, errb, code, err := execOnHostRaw(h, `mkdir -p "$HOME"/.cache/alma && cat > `+path+`.tmp && mv `+path+`.tmp `+path, daemonSource, 30*time.Second, &st, o)
 	if err != nil {
 		return err
 	}
@@ -404,16 +406,17 @@ func noRuntimeMessage(name string) string {
 	return `Remote host "` + name + `" has no Node.js or Bun runtime — file tools need one (Bash commands still work). Install node on the host to enable file editing.`
 }
 
-func (d *daemon) startOnce() error {
+func (d *daemon) startOnce(alone bool) error {
 	h, err := d.ds.host(d.id)
 	if err != nil {
 		return err
 	}
-	if err := d.ensureUploaded(*h); err != nil {
+	o := sshOptions{independent: true, alone: alone}
+	if err := d.ensureUploaded(*h, o); err != nil {
 		return err
 	}
 	runScript := findRuntime + `; [ -n "$RUNTIME" ] || { echo ` + noRuntimeMarker + ` >&2; exit 95; }; exec "$RUNTIME" ` + remoteDaemonPath() + ` --stdio`
-	cmd := exec.Command(sshBin(), append(buildSshArgs(*h, sshOptions{independent: true}), h.target, "sh -lc "+shq(runScript))...)
+	cmd := exec.Command(sshBin(), append(buildSshArgs(*h, o), h.target, "sh -lc "+shq(runScript))...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
