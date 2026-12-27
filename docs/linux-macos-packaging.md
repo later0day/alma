@@ -41,6 +41,13 @@ the final bytes; `almapack -verify` validates that directory. Artifact
 names use Alma's normal update naming. CI uses a distinct bundle identifier
 and an invalid update endpoint so it does not become a production install.
 
+Darwin cross installs do not execute npm lifecycle hooks: node-gyp-build
+would try to load Mach-O on the Linux host, then fall back to compiling a
+host addon. Platform packages and bundled prebuilds are installed directly;
+better-sqlite3's Node-ABI-specific release is fetched with prebuild-install
+without a compiler fallback. After pruning, every runtime `.node` and
+`.dylib` must be Mach-O. The target Mac still performs the real load checks.
+
 Real macOS acceptance verifies the final signature (including Node JIT
 entitlements), target architecture, DMG mounting, all seven system helpers,
 Web UI and vendor resources. The bundled Node loads SQLite and sqlite-vec,

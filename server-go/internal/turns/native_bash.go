@@ -409,8 +409,9 @@ func rtkRewriteBounded(binary, command string) (int, string, bool) {
 		out  string
 	}
 	ch := make(chan res, 1)
+	run := rtkRewriteRun // The detached attempt owns the hook it was started with.
 	go func() {
-		code, out := rtkRewriteRun(binary, command)
+		code, out := run(binary, command)
 		ch <- res{code, out}
 	}()
 	t := time.NewTimer(rtkRewriteWait)
@@ -847,6 +848,9 @@ func newBashShell(p *bashProc, command, description, threadID string, notify Bas
 	s.outTrunc = s.outLen >= bashOutputLimit
 	s.errTrunc = s.errLen >= bashOutputLimit
 	if timeout > 0 {
+		// A very short ceiling can fire before AfterFunc returns. Publish
+		// its timer under the same lock used by forceKillLater/finalize.
+		s.mu.Lock()
 		s.timers = append(s.timers, time.AfterFunc(timeout, func() {
 			s.mu.Lock()
 			if s.finished {
@@ -858,6 +862,7 @@ func newBashShell(p *bashProc, command, description, threadID string, notify Bas
 			p.kill(syscall.SIGTERM)
 			s.forceKillLater()
 		}))
+		s.mu.Unlock()
 	}
 	bashShells.Lock()
 	bashShells.m[s.id] = s

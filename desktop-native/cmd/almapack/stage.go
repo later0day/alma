@@ -413,6 +413,13 @@ func (p *packer) stage() error {
 		return err
 	}
 	installArgs := []string{"install", "--omit=dev", "--no-audit", "--no-fund", "--no-package-lock", "--loglevel=error"}
+	crossDarwin := p.goos == "darwin" && !p.native()
+	if crossDarwin {
+		// node-gyp-build's install check dlopens the target binary. On a
+		// Linux host this fails even for a valid Darwin prebuild and falls
+		// back to compiling a host ELF addon. Fetch without executing it.
+		installArgs = append(installArgs, "--ignore-scripts")
+	}
 	// onnxruntime-node's postinstall otherwise downloads its CUDA provider
 	// on linux/x64.
 	env := []string{"ONNXRUNTIME_NODE_INSTALL_CUDA=skip"}
@@ -446,6 +453,11 @@ func (p *packer) stage() error {
 	logf("npm install %s", strings.Join(sortedPairs(deps), " "))
 	if err := command(lib, env, npmBin, npmArgs...); err != nil {
 		return err
+	}
+	if crossDarwin {
+		if err := installDarwinPrebuilds(lib, env); err != nil {
+			return err
+		}
 	}
 	// The install manifest goes; what stays tells Node the worker bundles
 	// are ESM, as in the server package (scripts/build-server-package.ts).
@@ -492,6 +504,11 @@ func (p *packer) stage() error {
 		logf("Not checking the natives load: %s/%s does not run here", p.goos, p.goarch)
 	}
 	pruneNodeModules(filepath.Join(lib, "node_modules"), p.goos, p.goarch)
+	if crossDarwin {
+		if err := checkDarwinAddons(filepath.Join(lib, "node_modules")); err != nil {
+			return err
+		}
+	}
 	if p.native() {
 		// After pruning: the binaries left are the ones the app loads.
 		if err := command(lib, nil, node, "-e", loadCheck); err != nil {

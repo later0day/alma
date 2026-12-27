@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,16 +14,23 @@ import (
 func TestRtkRewriteHungIsLeftOut(t *testing.T) {
 	prevRun, prevWait := rtkRewriteRun, rtkRewriteWait
 	release := make(chan struct{})
+	finished := make(chan struct{})
 	t.Cleanup(func() {
 		close(release)
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			t.Error("the detached rewrite did not finish after release")
+		}
 		rtkRewriteRun, rtkRewriteWait = prevRun, prevWait
 		rtkStuckMu.Lock()
 		rtkStuckUntil = time.Time{}
 		rtkStuckMu.Unlock()
 	})
-	calls := 0
+	var calls atomic.Int32
 	rtkRewriteRun = func(string, string) (int, string) {
-		calls++
+		defer close(finished)
+		calls.Add(1)
 		<-release
 		return 0, "rtk never\n"
 	}
@@ -39,8 +47,8 @@ func TestRtkRewriteHungIsLeftOut(t *testing.T) {
 	if !rtkStuck() {
 		t.Fatal("rtk should be left out after a rewrite that did not answer")
 	}
-	if got := rtkApplyFull(cfg, "echo ok && date"); got != "echo ok && date" || calls != 1 {
-		t.Fatalf("got %q after %d rewrites", got, calls)
+	if got := rtkApplyFull(cfg, "echo ok && date"); got != "echo ok && date" || calls.Load() != 1 {
+		t.Fatalf("got %q after %d rewrites", got, calls.Load())
 	}
 	if got := rtkApply(cfg, "git status"); got != "git status" {
 		t.Fatalf("prefix while rtk is stuck: %q", got)

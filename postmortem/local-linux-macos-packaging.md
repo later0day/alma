@@ -1,0 +1,61 @@
+# Linux macOS packaging and the verification boundaries
+
+Reported by later0day on GitHub.
+
+The first Linux experiment compiled the real Go programs and one Swift
+helper. That did not prove a complete Alma package: its Node runtime,
+native modules, remaining system helpers, Web UI, vendor resources and
+update artifacts still needed validation.
+
+The full workflow reuses almapack's staging, target-Node installation,
+architecture checks and minimum-OS checks. An explicit `-bundle-only`
+phase leaves final signing and archiving to the pinned Linux packager;
+ordinary almapack runs retain their existing signing/release path.
+Explicit helper inputs are mandatory and cannot fall back to stale apps
+or silently omit Activity helpers. The existing four build scripts and
+Activity helper compiler run through iDroid/Xcode; plain Swift/Clang calls
+select the macOS SDK explicitly rather than the guest's default SDK.
+
+The final ZIP and DMG are accepted on real Intel and Apple Silicon Macs.
+These jobs verify native modules through the bundled Node, real SQLite
+and PTY operations, system helper signatures, DMG mounting and three
+isolated full-bundle starts. Update feed hashes and blockmaps are generated
+from the final signed bytes. Ad hoc CI artifacts are separate from
+Developer ID signing, notarization and system-permission/UI acceptance.
+
+The Intel cross install exposed a node-gyp-build trap: its install hook
+does not merely locate a target prebuild; it tries to load it on the host.
+Mach-O cannot load on Linux, so the hook fell back to compiling with the
+host C compiler. Darwin cross installation now skips lifecycle hooks and
+fetches only better-sqlite3's ABI-specific release explicitly; the remaining
+addons ship their prebuilds in npm packages. A post-prune check rejects
+ELF or other non-Mach-O `.node` / `.dylib` files before signing, in addition
+to the existing target architecture check and real-Mac load acceptance.
+
+## Additional local regressions found while integrating upstream
+
+Two Herdr fixtures were not isolated from a developer's running agents:
+the archive fixture saw real Codex history, and the workspace-routing
+fixture replaced Core with a partial fake while a real Core subscription
+was still decorating panes. Each fixture now uses its own named transport;
+archive history also uses an isolated HOME and CODEX_HOME. Their assertions
+are unchanged.
+
+An extended Go race sweep found two Bash timer/hook handoff races. A short
+background deadline could fire before its timer had been appended to the
+shell's timer slice, while the callback appended the force-kill timer under
+the mutex. The initial timer is now published under that same mutex.
+An abandoned RTK rewrite read its global hook after the caller returned;
+it now captures the hook before launching the goroutine. The hanging-RTK
+fixture uses an atomic call count and waits for its released worker before
+restoring hooks. The two existing regressions passed twenty consecutive
+race-instrumented iterations after the repair.
+
+The broad desktop rendering suite is not the existing CI fence suite.
+Its guide/button static guards also fail on the original local base
+`e0ee316e3`, and the full software-raster run exceeded its ten-minute
+aggregate budget. These initial results remain in the local audit; they
+are not represented as new passing tests or fixed by changing production
+UI controls. Existing native ledger/message-motion fences and the changed
+Herdr view-mode checks are verified separately. Linux compilation is not
+a substitute for the native macOS behavioral gates.
