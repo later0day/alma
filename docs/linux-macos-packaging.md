@@ -71,8 +71,9 @@ is used.
 
 The acceptance matrix uses the stable `macos-26` and `macos-26-intel`
 runner labels. A hosted-runner acquisition failure is infrastructure failure;
-it does not count as successful acceptance. The existing macOS 15 regression
-jobs remain independent.
+it does not count as successful acceptance. The existing native regression
+jobs remain independent, default to `macos-26-intel`, and retain macOS 15
+runner choices for manual dispatch. No behavioral gate moves to Linux.
 
 These CI artifacts use ad hoc signing. Developer ID signing, notarization,
 Gatekeeper distribution acceptance, native UI behavior, Simulator runtime,

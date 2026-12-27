@@ -12,10 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: Standard macOS 15 runner
+        description: Native macOS runner
         type: choice
-        default: macos-15-intel
+        default: macos-26-intel
         options:
+          - macos-26-intel
+          - macos-26
           - macos-15-intel
           - macos-15
 
@@ -29,7 +31,7 @@ concurrency:
 jobs:
   unit:
     name: Unit tests
-    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +75,7 @@ jobs:
     # under plain Node 22 so tests exercise the REAL better-sqlite3 native
     # binding (e.g. rule-9 replaceAtSlot atomicity tests).
     name: Native-runtime tests
-    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +107,7 @@ jobs:
     # narrow so it stays fast and green; the full desktop-native suite
     # runs on the test Macs.
     name: Desktop-native fences
-    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
