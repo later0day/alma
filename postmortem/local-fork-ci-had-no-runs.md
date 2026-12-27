@@ -53,3 +53,41 @@ regression rather than skipping it. No production runtime is changed.
 Local ARM64 checks and the new branches' actual Intel CI results are
 recorded independently. ARM64's earlier capacity cancellations remain in
 the run history; only the latest verified commit/run establishes a pass.
+
+## Real unit-test failures once the runner started
+
+The Intel dev unit job then executed the complete suite and reported two
+5-second test timeouts: the skill uninstall traversal fixture and Herdr's
+no-auto-archive service scenario. The other 9,215 tests passed, with 24
+environment-dependent skips. These were executed test failures, unlike
+the earlier runner-acquisition cancellations, and were investigated before
+starting a new run.
+
+The uninstall fixture put ten independent dangerous names in one test,
+starting two real Node processes per name. All twenty process startups
+shared one default test deadline. Each name now has its own parameterized
+test, a fresh sandbox, the same default deadline, and all the same rejection
+and file-preservation assertions. No payload or subprocess execution was
+removed.
+
+The Herdr fixture supplied a fake snapshot and invoked every sweep itself,
+but constructing each service also started its real Hub. Advancing the
+fake clock over three 25-hour restarts repeatedly polled a nonexistent
+socket, including the hubs from previous restart phases. These fixture
+services now stop their unused Hub immediately, as other service fixtures
+already do. All fourteen chats, three service instances on one data folder,
+150 sweeps, 75 simulated hours, sleep assertions, and persisted archive
+checks remain. The temporary data folders are cleaned after each case.
+No production service, timer interval, test timeout, or CI job was changed.
+
+Before the fix, the original eight focused tests passed locally, including
+about 1.1 seconds spent in the long-clock Herdr scenario; the remote timeout
+was not reproduced on the local ARM64 host. After the fix, three rounds of
+the six related suites passed all 80 tests each, with that scenario taking
+105–160 ms. Strict TypeScript also passed. Local validation and the new
+remote branch results remain separate evidence in the CI audit.
+
+The touched Herdr fixture also had fourteen existing lint errors. Its
+private test seam now declares the fields it actually exercises instead of
+using `any`, and its existing long literals follow the repository formatter.
+The normal lint-staged hook remains enabled.
