@@ -18,6 +18,8 @@ describe('Herdr archived chat read-only preview routes', () => {
     const origHome = process.env.HOME;
     const origClaudeDir = process.env.CLAUDE_CONFIG_DIR;
     const origGoHerdr = process.env.ALMA_GO_HERDR;
+    const origCodexHome = process.env.CODEX_HOME;
+    const origHerdrSession = process.env.ALMA_HERDR_SESSION;
 
     afterEach(async () => {
         while (cleanups.length) {
@@ -29,6 +31,10 @@ describe('Herdr archived chat read-only preview routes', () => {
         else process.env.CLAUDE_CONFIG_DIR = origClaudeDir;
         if (origGoHerdr === undefined) delete process.env.ALMA_GO_HERDR;
         else process.env.ALMA_GO_HERDR = origGoHerdr;
+        if (origCodexHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = origCodexHome;
+        if (origHerdrSession === undefined) delete process.env.ALMA_HERDR_SESSION;
+        else process.env.ALMA_HERDR_SESSION = origHerdrSession;
     });
 
     it('reads archived Claude transcripts and subagents read-only without changing archive state', async () => {
@@ -120,6 +126,11 @@ describe('Herdr archived chat read-only preview routes', () => {
         );
 
         delete process.env.ALMA_GO_HERDR;
+        // This fixture owns its history and transport; a developer's past
+        // Codex chats or running Core must not become rows in its archive.
+        process.env.HOME = tmp;
+        process.env.CODEX_HOME = path.join(tmp, 'codex');
+        process.env.ALMA_HERDR_SESSION = 'archive-preview-test';
         process.env.CLAUDE_CONFIG_DIR = claudeConfig;
 
         const app = express();

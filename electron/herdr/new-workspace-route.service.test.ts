@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HerdrService } from './index';
 
 // A new workspace (the personal agent's `alma herdr new --cwd`, the apps'
@@ -11,8 +11,12 @@ import { HerdrService } from './index';
 
 describe('HerdrService: where a new workspace opens', () => {
     const dirs: string[] = [];
+    // The Core/old transport below is a fake. Never let a real Core's
+    // background subscription keep decorating panes after it is replaced.
+    beforeEach(() => vi.stubEnv('ALMA_HERDR_SESSION', 'new-workspace-route-test'));
     afterEach(() => {
         for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+        vi.unstubAllEnvs();
     });
 
     function fake(on: { herdr: boolean; core: boolean }, tuiFirst = false) {

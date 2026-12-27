@@ -5,6 +5,24 @@ cd /work/workspace
 out="$PWD/build/mac-helpers"
 mkdir -p "$out"
 xcodebuild -version
+# The guest also has an iPhone SDK. Plain swiftc in the original scripts
+# needs the macOS SDK selected explicitly, just like the first Xcode probe.
+export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+mkdir -p build/guest-bin
+cat > build/guest-bin/swiftc <<'SH'
+#!/bin/sh
+exec /usr/bin/xcrun --sdk macosx swiftc -sdk "$SDKROOT" "$@"
+SH
+cat > build/guest-bin/clang <<'SH'
+#!/bin/sh
+exec /usr/bin/xcrun --sdk macosx clang -isysroot "$SDKROOT" "$@"
+SH
+cat > build/guest-bin/xcrun <<'SH'
+#!/bin/sh
+exec /usr/bin/xcrun --sdk macosx "$@"
+SH
+chmod +x build/guest-bin/*
+export PATH="$PWD/build/guest-bin:$PATH"
 for folder in caltool simtool haptictool computer-use; do
   bash "$folder/build.sh"
   mkdir -p "$out/$folder"
