@@ -57,3 +57,27 @@ branches' actual four-job CI results; local success and historical
 upstream CI are separate evidence. The official run links and raw logs
 belong in the external CI audit rather than another source commit that
 would invalidate the tested branch head.
+
+## Executed Intel CI follow-up
+
+The first main branch unit run passed 9,227 tests but hit one five-second
+deadline in the native-image activity recompression fixture. That case
+spent 7,424 ms generating a noisy four-megapixel JPEG, cold-loading its
+native codec, recompressing, and validating the result. The sips case
+rebuilt the same input a second time.
+
+The fixture now prepares the same full-size JPEG once and loads the codec
+in its setup hook. Each encoder still reads a fresh file, performs real
+decoding/resizing/encoding, and verifies the warm tier, 1152 by 720 output,
+smaller persisted bytes, and decoded JPEG dimensions under the original
+test deadline. The production rotator and both real encoders are unchanged.
+
+Five fresh-process repetitions passed all eight fixture tests each, with
+the local native-image case taking 352–375 ms and sips 106–113 ms. Strict
+typecheck and the fixture's full ESLint check passed as well.
+
+Some macOS jobs were also cancelled before acquiring a hosted runner.
+Their runner id was zero, no test steps executed, and GitHub's annotations
+reported that the hosted runner could not be acquired after multiple
+attempts. Those infrastructure results are retained separately from the
+executed fixture failure.

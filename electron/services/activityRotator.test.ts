@@ -2,8 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import jpegJs from 'jpeg-js';
-import { afterEach, describe, expect, it } from 'vitest';
-
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const { ActivityRotator, DEFAULT_ROTATOR_CONFIG, fitWithin, nativeImageRecompressor, sipsRecompressor } = await import('./activityRotator');
 
@@ -29,7 +28,7 @@ function fakeStore(snaps: Snap[]) {
 }
 
 /** A noisy screenshot-sized JPEG, so re-encoding it smaller is a real saving. */
-function screenshot(file: string, width = 2560, height = 1600) {
+function screenshot(width = 2560, height = 1600): Buffer {
     const data = Buffer.alloc(width * height * 4);
     for (let i = 0; i < data.length; i += 4) {
         const v = (i * 2654435761) >>> 24;
@@ -38,7 +37,7 @@ function screenshot(file: string, width = 2560, height = 1600) {
         data[i + 2] = (v * 7) & 255;
         data[i + 3] = 255;
     }
-    fs.writeFileSync(file, jpegJs.encode({ data, width, height }, 90).data);
+    return jpegJs.encode({ data, width, height }, 90).data;
 }
 
 const dirs: string[] = [];
@@ -47,6 +46,14 @@ afterEach(() => {
 });
 
 describe('ActivityRotator recompression', () => {
+    let screenshotJpeg: Buffer;
+    beforeAll(async () => {
+        // Prepare the shared four-megapixel input and native codec before
+        // either encoder's normal test deadline starts. Both cases still
+        // decode, resize and re-encode the real image in their own test.
+        await import('@napi-rs/canvas');
+        screenshotJpeg = screenshot();
+    });
     it('fits within the box and keeps the aspect ratio', () => {
         expect(fitWithin(2560, 1440, 1280, 720)).toEqual({ width: 1280, height: 720 });
         expect(fitWithin(2560, 1600, 1280, 720)).toEqual({ width: 1152, height: 720 });
@@ -61,10 +68,10 @@ describe('ActivityRotator recompression', () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotator-'));
             dirs.push(dir);
             const file = path.join(dir, 'a.jpg');
-            screenshot(file);
+            fs.writeFileSync(file, screenshotJpeg);
             const size = fs.statSync(file).size;
             const store = fakeStore([{ id: 'a', timestamp: Date.now() - 25 * 3600_000, filePath: file, sizeBytes: size, tier: 'hot' }]);
-            const r = new ActivityRotator(store as any, DEFAULT_ROTATOR_CONFIG, encoder);
+            const r = new ActivityRotator(store as never, DEFAULT_ROTATOR_CONFIG, encoder);
             const out = await r.runOnce();
             expect(out.recompressed).toBe(1);
             const snap = store.snaps[0];
@@ -92,7 +99,7 @@ describe('ActivityRotator recompression', () => {
             calls++;
             return { jpeg: Buffer.alloc(10), width: 1, height: 1 };
         };
-        const r = new ActivityRotator(store as any, DEFAULT_ROTATOR_CONFIG, encoder);
+        const r = new ActivityRotator(store as never, DEFAULT_ROTATOR_CONFIG, encoder);
         await r.runOnce();
         expect(calls).toBe(60);
         expect(snaps.filter(s => s.tier === 'hot')).toHaveLength(40);
