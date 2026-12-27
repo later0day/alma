@@ -10,17 +10,25 @@ async function main() {
   db.loadExtension(req('sqlite-vec').getLoadablePath());
   assert.match(db.prepare('select vec_version() as v').get().v, /^v?\d/);
   db.close();
+  req(`@napi-rs/canvas-darwin-${process.arch}`);
   const canvas = req('@napi-rs/canvas').createCanvas(8, 8);
   canvas.getContext('2d').fillRect(0, 0, 8, 8);
   assert.ok(canvas.toBuffer('image/png').length > 20);
   const sharp = req('sharp');
+  req(`@img/sharp-darwin-${process.arch}/sharp.node`);
   const image = await sharp({create: {width: 8, height: 8, channels: 4, background: '#123456'}}).png().toBuffer();
   assert.equal((await sharp(image).metadata()).width, 8);
   assert.ok(Array.isArray(req('onnxruntime-node').listSupportedBackends()));
-  const transformers = await import(req.resolve('@huggingface/transformers'));
+  // createRequire selects this package's CommonJS export from the bundle.
+  const transformers = req('@huggingface/transformers');
   assert.equal(typeof transformers.pipeline, 'function');
-  req('bufferutil');
-  req('utf-8-validate');
+  // These two entrypoints silently fall back to JavaScript on load error.
+  // Ask the binding loader directly so a missing/bad native addon fails CI.
+  const loadBinding = req('node-gyp-build');
+  const bufferutil = loadBinding(path.dirname(req.resolve('bufferutil/package.json')));
+  const validateUTF8 = loadBinding(path.dirname(req.resolve('utf-8-validate/package.json')));
+  assert.equal(typeof bufferutil.mask, 'function');
+  assert.equal(validateUTF8(Buffer.from('alma')), true);
   await req('@fugood/whisper.node').loadWhisperModule();
   await new Promise((resolve, reject) => {
     const p = req('node-pty').spawn('/bin/sh', ['-c', 'printf alma-native-pty; exit 7'], {});
