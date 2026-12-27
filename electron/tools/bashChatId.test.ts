@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../channels/channel-mapping', () => ({
-    channelMappingService: { getMappingByThreadId: () => ({ chatId: 'wx-1' }), getAnyMappingByThreadId: () => ({ chatId: 'wx-1' }) },
+    channelMappingService: {
+        getMappingByThreadId: () => ({ platform: 'weixin', chatId: 'wx-1', userId: 'user1' }),
+        getAnyMappingByThreadId: () => ({ platform: 'weixin', chatId: 'wx-1', userId: 'user1' }),
+    },
 }));
 
 import { bashTool } from './bash';
@@ -12,10 +15,16 @@ import { toolHooksContext } from './toolHooks';
 // (Discord: fan).
 describe.skipIf(process.platform === 'win32')('the channel chat a Bash call is told', () => {
     const chat = async (source?: string) => {
-        const context = { threadId: 'thread1', messageId: 'm1', source } as any;
-        const out = (await toolHooksContext.runWithContext(context, () =>
-            bashTool.execute!({ command: 'echo "[$ALMA_CHAT_ID|$ALMA_THREAD_ID]"', description: 'd', run_in_background: false }, { toolCallId: 'c1', messages: [] } as any)
-        )) as any;
+        const context = { threadId: 'thread1', messageId: 'm1', source };
+        const out: unknown = await toolHooksContext.runWithContext(context, () =>
+            bashTool.execute!(
+                { command: 'echo "[$ALMA_CHAT_ID|$ALMA_THREAD_ID]"', description: 'd', run_in_background: false },
+                { toolCallId: 'c1', messages: [], context: {} }
+            )
+        );
+        if (typeof out !== 'object' || out === null || !('stdout' in out) || typeof out.stdout !== 'string') {
+            throw new Error('Bash did not return stdout');
+        }
         return out.stdout.trim();
     };
     it('is none for a turn sent in the app', async () => {
