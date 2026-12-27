@@ -75,6 +75,23 @@ check before exercising wrong-instance and current-instance writes. No
 production firewall behavior changes. One hundred race-instrumented
 repetitions and the complete server-Go suite passed with the fixture fix.
 
+The later 0.4.3144 merge sweep exposed an ACP Stop fixture PID collision.
+It mixed the real worker PID with hard-coded fake descendants 200..302.
+An owner PID of 300, 301 or 302 makes the fake process table cyclic;
+the real planner then sees the old agent below the turn's new command.
+Those three inputs reproduced the exact seven-PID failure. The fixture now
+allocates descendants above the owner and actual worker IDs and exercises
+all three former collisions. Ten fresh-process runs of the lifecycle and
+process-plan suites passed. The production Stop behavior is unchanged.
+
+A full macOS process-scan comparison also caught transient external
+processes; an initial race sweep disagreed with pgrep on live `npm pack`
+processes. The package's production and test sources are identical to
+the original local base, whose ten-round race check passed. A fresh twenty-
+round check of the integrated branch passed too. The initial failing logs
+remain in the audit; no process is stopped or test assertion removed to
+make this machine's live process list stable.
+
 The broad desktop rendering suite is not the existing CI fence suite.
 Its guide/button static guards also fail on the original local base
 `e0ee316e3`, and the full software-raster run exceeded its ten-minute

@@ -92,7 +92,14 @@ function fakeProvider() {
 vi.mock('@mcpc-tech/acp-ai-provider', () => ({ createACPProvider: vi.fn(() => fakeProvider()) }));
 
 import { createACPProvider } from '@mcpc-tech/acp-ai-provider';
-import { ACP_IDLE_TTL_MS, ACP_MAX_IDLE_SESSIONS, ACP_MIN_IDLE_FOR_CAP_MS, acpIdleLimitsFromSettings, acpSessionManager, type ACPSessionConfig } from './acp-session-manager';
+import {
+    ACP_IDLE_TTL_MS,
+    ACP_MAX_IDLE_SESSIONS,
+    ACP_MIN_IDLE_FOR_CAP_MS,
+    acpIdleLimitsFromSettings,
+    acpSessionManager,
+    type ACPSessionConfig,
+} from './acp-session-manager';
 
 // A project folder must be here: a missing one is an error, not a spawn that fails.
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-life-'));
@@ -136,8 +143,7 @@ it('updates the live gauge across agent compaction only for the active session',
     try {
         expect(acpSessionManager.setupSessionUpdateHandler('live', 'codex')).toBe(true);
         await (model as unknown as { doStream: (o: object) => Promise<unknown> }).doStream({});
-        const update = (sessionId: string, used: number) =>
-            client.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used, size: 258_400 } });
+        const update = (sessionId: string, used: number) => client.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used, size: 258_400 } });
         update('sess-1', 244_368);
         update('child', 12_000);
         update('sess-1', 94_125);
@@ -245,7 +251,10 @@ describe('idle reaping', () => {
     it('reads the idle limits clamped, junk as the default', () => {
         expect(acpIdleLimitsFromSettings(null)).toEqual({ ttlMs: ACP_IDLE_TTL_MS, maxIdle: ACP_MAX_IDLE_SESSIONS });
         expect(acpIdleLimitsFromSettings({ chat: { acpIdleTimeoutMinutes: 60, acpMaxIdleSessions: 8 } })).toEqual({ ttlMs: 3_600_000, maxIdle: 8 });
-        expect(acpIdleLimitsFromSettings({ chat: { acpIdleTimeoutMinutes: 'x', acpMaxIdleSessions: 0 } })).toEqual({ ttlMs: ACP_IDLE_TTL_MS, maxIdle: ACP_MAX_IDLE_SESSIONS });
+        expect(acpIdleLimitsFromSettings({ chat: { acpIdleTimeoutMinutes: 'x', acpMaxIdleSessions: 0 } })).toEqual({
+            ttlMs: ACP_IDLE_TTL_MS,
+            maxIdle: ACP_MAX_IDLE_SESSIONS,
+        });
         expect(acpIdleLimitsFromSettings({ chat: { acpIdleTimeoutMinutes: 1e9, acpMaxIdleSessions: 1e9 } })).toEqual({ ttlMs: 1440 * 60_000, maxIdle: 32 });
     });
 
@@ -505,11 +514,26 @@ describe("the agent's commands know their conversation (ALMA_THREAD_ID)", () => 
 });
 
 describe('stop kills the command the agent is running', () => {
-    const ALMA = process.pid;
-    const row = (pid: number, ppid: number, comm: string, pgid = ALMA) => ({ pid, ppid, pgid, comm });
-    const before = [row(ALMA, 1, 'Alma'), row(200, ALMA, 'npm exec codex-acp'), row(201, 200, 'sh'), row(202, 201, 'codex-acp'), row(203, 202, 'codex', 203)];
-
-    it('Stop kills the shells the agent started this turn, with their group, and nothing older', async () => {
+    it.each([...new Set([process.pid, 300, 301, 302])])("Stop kills only this turn's shells and groups (owner pid %i)", async ownerPid => {
+        // A real fork worker can have one of the old hard-coded fake pids
+        // (300..302). That made this table cyclic and put old agent pids
+        // below the turn's new shell. Allocate descendants above both ids.
+        const base = Math.max(process.pid, ownerPid) + 1000;
+        const pid = (id: number) => base + id;
+        const row = (id: number, parent: number | null, comm: string, group?: number) => ({
+            pid: pid(id),
+            ppid: parent === null ? ownerPid : pid(parent),
+            pgid: group === undefined ? ownerPid : pid(group),
+            comm,
+        });
+        const before = [
+            { pid: ownerPid, ppid: 1, pgid: ownerPid, comm: 'Alma' },
+            row(200, null, 'npm exec codex-acp'),
+            row(201, 200, 'sh'),
+            row(202, 201, 'codex-acp'),
+            row(203, 202, 'codex', 203),
+        ];
+        acpAgentPid.mockReturnValue(pid(200));
         procs.listProcessesDetailed.mockResolvedValueOnce(before);
         const provider = await acpSessionManager.getOrCreateSession('stop-cmd', 'codex', config());
         const ac = new AbortController();
@@ -527,8 +551,8 @@ describe('stop kills the command the agent is running', () => {
         await flush();
         expect(procs.killTurnCommands).toHaveBeenCalledOnce();
         const plan = procs.killTurnCommands.mock.calls[0][0] as unknown as { pids: number[]; groups: number[] };
-        expect(plan.pids.sort()).toEqual([300, 301, 302]);
-        expect(plan.groups).toEqual([300]);
+        expect(plan.pids.sort((a, b) => a - b)).toEqual([300, 301, 302].map(pid));
+        expect(plan.groups).toEqual([pid(300)]);
     });
 
     it('with no baseline (ps unavailable) nothing is killed', async () => {
@@ -543,7 +567,7 @@ describe('stop kills the command the agent is running', () => {
 });
 
 describe('an agent that cannot start (Discord: tovelo)', () => {
-    it("a project folder that is not here is an error, not a spawn that waits", async () => {
+    it('a project folder that is not here is an error, not a spawn that waits', async () => {
         const gone: ACPSessionConfig = { command: 'agy', args: [], cwd: path.join(ROOT, 'not-here'), mcpServers: [] };
         await expect(acpSessionManager.getOrCreateSession('gone', 'agy', gone)).rejects.toThrow(/is not on this computer/);
         expect(createACPProvider).not.toHaveBeenCalledWith(expect.objectContaining({ session: expect.objectContaining({ cwd: gone.cwd }) }));
