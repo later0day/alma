@@ -333,13 +333,13 @@ struct BotRoomBannerView: View {
         )
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
-        .sheet(isPresented: $showMembers) {
+        .apartSheet(isPresented: $showMembers, size: .half) {
             RoomMembersSheet(room: room)
         }
-        .sheet(isPresented: $showNewGoal) {
+        .apartSheet(isPresented: $showNewGoal, size: .half) {
             RoomGoalEditorSheet(room: room)
         }
-        .sheet(isPresented: $showNewTask) {
+        .apartSheet(isPresented: $showNewTask, size: .short) {
             RoomTaskEditorSheet(room: room)
         }
     }
@@ -645,6 +645,7 @@ private struct RoomMembersSheet: View {
                     }
                 }
             }
+            .clearOnGlass()
             .navigationTitle("Room Members")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -718,6 +719,7 @@ private struct RoomGoalEditorSheet: View {
                         .frame(minHeight: 90)
                 }
             }
+            .clearOnGlass()
             .navigationTitle(room.activeGoal == nil ? "Set Goal" : "Edit Goal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -787,6 +789,7 @@ private struct RoomTaskEditorSheet: View {
                     }
                 }
             }
+            .clearOnGlass()
             .navigationTitle("Add Goal Task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

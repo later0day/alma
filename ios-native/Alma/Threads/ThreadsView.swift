@@ -1317,7 +1317,7 @@ struct ThreadsView: View {
                 ComputerSheet(live: desktop) { self.desktop = nil }
             }
             .addMacSheet(held($addingMac, onPage: true))
-            .sheet(isPresented: held($creatingProject, onPage: true)) { newProjectSheet }
+            .apartSheet(isPresented: held($creatingProject, onPage: true)) { newProjectSheet }
         }
     }
 
@@ -1922,20 +1922,20 @@ struct ThreadsView: View {
         .computerCover(item: held($desktop, onPage: false)) { desktop in
             ComputerSheet(live: desktop) { self.desktop = nil }
         }
-        .sheet(isPresented: $reordering) { ProjectOrderView() }
-        .sheet(isPresented: $managingBots) { BotsDirectorySheet() }
-        .sheet(isPresented: $orderingBots) { BotsOrderView() }
-        .sheet(isPresented: $creatingBot) { CreateBotSheet() }
+        .apartSheet(isPresented: $reordering, size: .half) { ProjectOrderView() }
+        .apartSheet(isPresented: $managingBots) { BotsDirectorySheet() }
+        .apartSheet(isPresented: $orderingBots, size: .half) { BotsOrderView() }
+        .apartSheet(isPresented: $creatingBot) { CreateBotSheet() }
         .alert(botsError ?? "", isPresented: Binding(get: { botsError != nil }, set: { if !$0 { botsError = nil } })) {
             Button("OK", role: .cancel) {}
         }
-        .sheet(item: $newRoom) { r in
+        .apartSheet(item: $newRoom) { r in
             // The new room opens, as the desktop's New room does.
             CreateRoomSheet(preselect: r.botId) { tid in app.requestedThreadId = tid }
         }
         .addMacSheet(held($addingMac, onPage: false))
-        .sheet(isPresented: held($creatingProject, onPage: false)) { newProjectSheet }
-        .sheet(item: $foldersOf) { ws in
+        .apartSheet(isPresented: held($creatingProject, onPage: false)) { newProjectSheet }
+        .apartSheet(item: $foldersOf, size: .half) { ws in
             // A project on another host: its folders are typed, as the
             // phone can only walk this computer's.
             MoreFoldersSheet(title: ws.displayName, initial: ws.folders, browsable: ws.remoteHostId == nil) { paths in

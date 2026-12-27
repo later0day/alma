@@ -946,7 +946,7 @@ struct AgentsHomeView: View {
             }
         }
         #endif
-        .sheet(isPresented: $creatingWorkspace) {
+        .apartSheet(isPresented: $creatingWorkspace, size: .half) {
             // On the computer on screen, or the one the list is filtered
             // to; with several listed, the sheet picks among them.
             if let agents, let first = workspaceTarget(agents, snapshot) {
@@ -957,7 +957,7 @@ struct AgentsHomeView: View {
                 }
             }
         }
-        .sheet(item: $foldersOf) { ws in
+        .apartSheet(item: $foldersOf, size: .half) { ws in
             let member = fleet?.member(for: ws.id)
             MoreFoldersSheet(title: ws.title, initial: ws.extraDirs,
                              api: member.flatMap { $0.scope == nil ? nil : AlmaAPI(backend: $0.model.backend) }) { dirs in
@@ -965,7 +965,7 @@ struct AgentsHomeView: View {
                 return try await fleet.setWorkspaceDirs(ws, dirs)
             }
         }
-        .sheet(item: $worktreeOf) { ws in
+        .apartSheet(item: $worktreeOf, size: .short) { ws in
             WorktreeSheet(title: ws.title, initial: ws.worktree) { on, base in
                 guard let fleet else { throw AgentError(message: String(localized: "That computer isn't connected.")) }
                 return try await fleet.setWorktree(ws, on: on, base: base)
@@ -3280,6 +3280,7 @@ private struct RenameTabSheet: View {
                     }
                 }
             }
+            .clearOnGlass()
             .navigationTitle(heading)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3323,7 +3324,7 @@ private struct TabDialogs: ViewModifier {
             // A sheet, not an alert: iOS 26 lays an alert's text field out
             // wider than the alert, and an alert has no room for the titles
             // the tab's agents gave their sessions.
-            .sheet(item: $renaming) { tab in
+            .apartSheet(item: $renaming, size: .short) { tab in
                 RenameTabSheet(tab: tab, titles: agents?.snapshot.sessionTitles(of: tab) ?? []) { label in
                     Task { try? await agents?.rename(tab, to: label) }
                 }
@@ -3339,7 +3340,7 @@ private struct TabDialogs: ViewModifier {
             } message: {
                 Text("Everything running in this tab on your computer stops.")
             }
-            .sheet(item: $renamingSpace) { ws in
+            .apartSheet(item: $renamingSpace, size: .short) { ws in
                 RenameTabSheet(workspace: ws) { label in
                     Task {
                         do { try await agents?.rename(ws, to: label) } catch { Haptics.notify(.error) }
@@ -4319,6 +4320,7 @@ private struct NewWorkspaceSheet: View {
                     Section { Text(error).foregroundStyle(Theme.Text.destructive) }
                 }
             }
+            .clearOnGlass()
             .navigationTitle("New Workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -4366,6 +4368,7 @@ private struct NewWorkspaceSheet: View {
             if !empty { detent = .large }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        .raisesSheet(!browse.isEmpty)
         // A folder or an agent picked on one computer means nothing on another.
         .task(id: computerID) {
             await agents.loadAgents()

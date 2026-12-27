@@ -464,3 +464,23 @@ func TestBridgeFindsTheThreadsBot(t *testing.T) {
 		t.Fatalf("named bot asked again: %q %+v", asked, got)
 	}
 }
+
+// A Bot in a plain chat hears its name and soul, not the commands and files
+// of its own memory: it has no tools (X: @SatoshiSilk).
+func TestPlainChatBot(t *testing.T) {
+	f := &Facts{ThreadID: "t", WorkspacePath: "/w", Platform: "darwin", PlainChat: true,
+		Clock:             Clock{Year: 2026, Month: 11, Date: 17, Day: 4, Hours: 10, Time: "10:00:00", TimezoneOffset: -480},
+		BotIdentityPrompt: "ACTIVE BOT IDENTITY — You are Nova (@nova, botId=b1).\n- YOUR OWN MEMORY lives in /b/1/"}
+	f.Persona.SoulContext = "\n\nSOUL (update this file at /b/1/SOUL.md):\nCalm and short.\n\nPERSONALITY EVOLUTION — You are a living being"
+	got := Assemble(f).SystemPrompt
+	for _, want := range []string{"You are Nova (@nova", "Calm and short.", "TOOLS OFF"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the prompt misses %q", want)
+		}
+	}
+	for _, no := range []string{"YOUR OWN MEMORY", "SOUL.md", "PERSONALITY EVOLUTION"} {
+		if strings.Contains(got, no) {
+			t.Errorf("the prompt has %q", no)
+		}
+	}
+}
