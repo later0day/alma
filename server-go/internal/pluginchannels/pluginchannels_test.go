@@ -1,6 +1,7 @@
 package pluginchannels
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -43,7 +44,7 @@ func newRig(t *testing.T, chats string) *rig {
 	}
 	t.Cleanup(func() { db.Close() })
 	for _, q := range []string{
-		`CREATE TABLE chat_threads (id TEXT PRIMARY KEY)`,
+		`CREATE TABLE chat_threads (id TEXT PRIMARY KEY, metadata TEXT)`,
 		`CREATE TABLE channel_mappings (id TEXT PRIMARY KEY, platform TEXT NOT NULL, external_chat_id TEXT NOT NULL,
 			external_user_id TEXT NOT NULL, thread_id TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT)`,
 	} {
@@ -62,12 +63,18 @@ func newRig(t *testing.T, chats string) *rig {
 			o, _ := jsonx.AsObject(v)
 			return o, err
 		},
+		BotID: func(_ context.Context, c Chat) (string, error) {
+			if c.Bot == "gone" {
+				return "", errors.New("no such bot")
+			}
+			return cmp.Or(c.Bot, "alma"), nil
+		},
 		NewThread: func(_ context.Context, turn Turn) (string, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.threads = append(r.threads, turn)
 			id := fmt.Sprintf("t%d", len(r.threads))
-			_, err := db.Exec(`INSERT INTO chat_threads VALUES (?)`, id)
+			_, err := db.Exec(`INSERT INTO chat_threads (id) VALUES (?)`, id)
 			return id, err
 		},
 		Run: func(ctx context.Context, thread string, turn Turn) (Answer, error) {
@@ -75,6 +82,11 @@ func newRig(t *testing.T, chats string) *rig {
 			r.turns = append(r.turns, thread+"|"+turn.Text)
 			run, files := r.run, r.files
 			r.mu.Unlock()
+			if !turn.Chat.Guest() {
+				if _, err := db.Exec(`UPDATE chat_threads SET metadata = json_object('botChat', json_object('botId', ?)) WHERE id = ?`, cmp.Or(turn.Chat.Bot, "alma"), thread); err != nil {
+					return Answer{}, err
+				}
+			}
 			if run != nil {
 				text, err := run(ctx, thread, turn)
 				return Answer{Text: text, Files: files}, err
@@ -285,6 +297,49 @@ func TestMineIsAnotherConversation(t *testing.T) {
 	r.say("100", "group", "d", true)
 	r.idle()
 	eq(t, r.threads[2].Chat.Guest(), true)
+}
+
+// A chat given to another bot goes on in that bot's own conversation (#562),
+// and giving it back finds the first one again.
+func TestEachBotHasItsOwnConversation(t *testing.T) {
+	mine := func(bot string) string {
+		return fmt.Sprintf(`{"channel":%q,"chat":"7","kind":"private","mine":true,"bot":%q}`, qq, bot)
+	}
+	r := newRig(t, mine(""))
+	say := func(bot, text string) {
+		t.Helper()
+		r.allow(mine(bot))
+		r.say("7", Private, text, false)
+		r.idle()
+	}
+	say("", "one")
+	// As every conversation was before bots had their own: whoever answers
+	// there takes it over.
+	if _, err := r.db.Exec(`UPDATE chat_threads SET metadata = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	say("mira", "two")
+	say("", "three")
+	say("mira", "four")
+	say("", "/new")
+	say("", "five")
+	say("mira", "six")
+	say("gone", "seven")
+	say("gone", "/new")
+	say("mira", "eight")
+	eq(t, r.turns, []string{"t1|one", "t1|two", "t2|three", "t1|four", "t3|five", "t1|six", "t4|eight"})
+}
+
+// Other people's chat is one conversation whichever bot answers: nothing of
+// the owner's or of a bot's is in it.
+func TestGuestsKeepTheirConversation(t *testing.T) {
+	r := newRig(t, group("100", ""))
+	r.say("100", Group, "one", true)
+	r.idle()
+	r.allow(group("100", `,"bot":"mira"`))
+	r.say("100", Group, "two", true)
+	r.idle()
+	eq(t, len(r.threads), 1)
 }
 
 func TestTakenOffTheListWhileTheTurnRuns(t *testing.T) {

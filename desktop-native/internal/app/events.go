@@ -158,8 +158,8 @@ func (a *App) handleEvent(ev api.Event) {
 		}
 
 	case "message_added", "message_updated":
-		var m api.Message
-		if err := json.Unmarshal(ev.Data, &m); err != nil {
+		m, err := ev.Message()
+		if err != nil {
 			log.Printf("%s: %v", ev.Type, err)
 			return
 		}
@@ -175,12 +175,8 @@ func (a *App) handleEvent(ev api.Event) {
 		}
 		a.onMessage(m, ev.Type == "message_added")
 	case "message_delta":
-		var d struct {
-			MessageID string      `json:"messageId"`
-			ThreadID  string      `json:"threadId"`
-			Deltas    []api.Delta `json:"deltas"`
-		}
-		if err := json.Unmarshal(ev.Data, &d); err != nil {
+		d, err := ev.Delta()
+		if err != nil {
 			log.Printf("message_delta: %v", err)
 			return
 		}

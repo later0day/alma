@@ -879,7 +879,8 @@ func New(cfg Config) *Server {
 		// B102: ACP turns run their agents in Go when the acp group is on.
 		if r.Enabled(acphost.Group) {
 			s.ACP = acphost.New(acphost.Deps{Hooks: acpHooks{s}, Threads: s.Threads, DB: s.DB,
-				APIPort: strconv.Itoa(cfg.PublicPort), Stderr: os.Stderr, Questions: s.Questions, Approvals: s.Approvals, Secrets: s.acpSecrets})
+				APIPort: strconv.Itoa(cfg.PublicPort), Stderr: os.Stderr, Questions: s.Questions, Approvals: s.Approvals, Secrets: s.acpSecrets,
+				LiveTurn: tr.StreamingTurn})
 		}
 		tr.ACP = func() turns.ACPHost {
 			if s.ACP == nil {
@@ -989,6 +990,11 @@ func New(cfg Config) *Server {
 					s.bgResume.markConsumed(id)
 				}
 				return ids
+			},
+			UserStopped: func(tid string) {
+				if s.legion != nil {
+					go s.legion.LeadStopped(lead.AlmaRef(tid))
+				}
 			}})
 	}
 	// B23: /api/chat/completions (text-only requests on custom / openai /

@@ -257,6 +257,11 @@ type Runtime struct {
 	// to fence pre-restart Claude transcript permissionMode lines.
 	permHints      map[string]panePermHint
 	claudePermBase map[string]claudePermBaseline
+	// argvPerms are the modes read off the command lines of the old herdr's
+	// agents (permission_argv.go); PaneProcess is how they are read (nil:
+	// they aren't).
+	argvPerms   map[string]*argvPerm
+	PaneProcess func(paneID string) (*jsonx.Object, error)
 	// rewinding is the rewinds under way, by pane (this.rewinding).
 	rewinding map[string]*rewindRun
 
@@ -419,7 +424,8 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 	if r.o.TranscriptPath == nil {
 		r.o.TranscriptPath = r.transcriptPath
 	}
-	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice, SessionOf: r.heldAgySession, MachinePs: r.machinePs}
+	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice, SessionOf: r.heldAgySession, MachinePs: r.machinePs, Woken: r.SetPanePermHint}
+	r.PaneProcess = r.paneProcess
 	if r.CoreSource != nil {
 		r.Calls.PaneAccount = func(paneID string) AgentAccount {
 			if !isCoreID(paneID) {
@@ -1100,6 +1106,8 @@ func (r *Runtime) SetPanePermHint(paneID, mode string) {
 	}
 	r.permHints[paneID] = panePermHint{mode: mode, file: trFile, minOffset: trSize}
 	delete(r.claudePermBase, paneID)
+	// The program this was read off is being started again.
+	delete(r.argvPerms, paneID)
 	r.holdMu.Unlock()
 	if r.CoreSource != nil && isCoreID(paneID) {
 		r.CoreSource.SetStartedPermissionMode(fromCoreID(paneID), mode)
@@ -1156,6 +1164,9 @@ func (r *Runtime) panePermissionMode(paneID string, p *jsonx.Object) string {
 	}
 	if baseMode == "" && agent == "pi" {
 		baseMode = ReadPiPermissionMode(r.o.Home, paneID)
+	}
+	if baseMode == "" {
+		baseMode = r.argvPermissionMode(paneID, agent, p)
 	}
 	if baseMode == "" && agent == "claude" && r.CoreSource != nil && (r.Sources == nil || r.Sources.RemoteAddress(paneID) == "") {
 		cwd, _ := p.Val("foreground_cwd").(string)

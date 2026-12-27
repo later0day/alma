@@ -44,6 +44,9 @@ type CoreSourceOptions struct {
 	ClaudeConfigDirs func() []string
 	// Processes is the process list; nil is ps (PowerShell on Windows).
 	Processes func() (*Processes, error)
+	// ProcessFolder is the folder process pid works in, "" when not known;
+	// nil: processFolder. Asked on Windows only.
+	ProcessFolder func(pid int) string
 	// Codex finds each Codex pane's thread; nil is a CodexSessionFinder
 	// for Home (on Windows, the Codexes under terminals' shells).
 	Codex CodexFinder
@@ -138,6 +141,9 @@ type coreFeatures struct {
 
 // NewCoreSource is new HerdrCoreSource(client, options).
 func NewCoreSource(client CoreCaller, opts CoreSourceOptions) *CoreSource {
+	if opts.ProcessFolder == nil {
+		opts.ProcessFolder = processFolder
+	}
 	s := &CoreSource{
 		client:           client,
 		opts:             opts,
@@ -594,6 +600,7 @@ func (s *CoreSource) Snapshot() (*jsonx.Object, error) {
 	s.mu.Lock()
 	s.lastTerminals, s.localTerminals = last, local
 	s.mu.Unlock()
+	s.followAgentFolders(local)
 	s.noteAccounts(terminals)
 	s.notePermissionModes(terminals)
 	s.lookAtMachines(terminals)
@@ -759,15 +766,25 @@ func (s *CoreSource) notePermissionModes(terminals []*jsonx.Object) {
 		}
 		var argv []string
 		if s.opts.Windows && MachineOf(addr) == "" && IsShellTerminal(t) {
+			// A list from before the agent was started again still has the
+			// one it replaced (alma-releases#1114).
+			s.mu.Lock()
+			sp, started := s.startedPerms[addr]
+			s.mu.Unlock()
+			if started && now-sp.at < 30_000 && s.listedAt() <= sp.at {
+				s.Claude.RefreshProcesses(true)
+				continue
+			}
+			s.Claude.RefreshProcesses(false)
 			if _, a, ok := s.Claude.AgentUnderShell(t); ok && len(a) > 0 {
 				argv = a
 			}
 		}
 		if len(argv) == 0 {
-			argv = strsOf(val(objOf(t.Val("foreground")), "argv"))
+			argv = ownArgv(agent, t, strsOf(val(objOf(t.Val("foreground")), "argv")))
 		}
 		if len(argv) == 0 {
-			argv = strsOf(t.Val("argv"))
+			argv = ownArgv(agent, t, strsOf(t.Val("argv")))
 		}
 		if agent == "pi" {
 			if MachineOf(addr) == "" {

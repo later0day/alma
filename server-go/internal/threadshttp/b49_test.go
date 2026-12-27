@@ -358,6 +358,47 @@ func TestB49ContextUsageTimingsOnly(t *testing.T) {
 	}
 }
 
+// A long agent reply cut off before it recorded its usage is estimated, and
+// only from what followed the agent's own last compaction: the rest has left
+// its context (GitHub #652: 503%). A plain model is sent the whole reply.
+func TestB49ContextUsageAfterAgentCompaction(t *testing.T) {
+	db, reg, svc := setupB26(t)
+	node := &b29Node{resp: func(*jsonx.Object) *jsonx.Object {
+		o := jsonx.NewObject()
+		o.Set("contextWindow", 100000.0)
+		o.Set("fixedOverhead", 0.0)
+		o.Set("wireRatio", 1.0)
+		o.Set("hostZone", "UTC")
+		return o
+	}}
+	svc.Node = node.call
+	settled(t, db)
+	exec(t, db, `CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, type TEXT)`)
+	exec(t, db, `INSERT INTO providers (id, type) VALUES ('agent', 'acp'), ('plain', 'openai')`)
+	big := `{"type":"text","text":"` + strings.Repeat("word ", 40_000) + `"}`
+	compact := func(more string) string {
+		return `{"type":"tool-Compact conversation","toolCallId":"c","state":"output-available","input":{},"output":""` + more + `}`
+	}
+	total := func(provider string, parts ...string) float64 {
+		t.Helper()
+		exec(t, db, `UPDATE chat_messages SET message = ? WHERE id = 'a'`, `{"id":"a","role":"assistant","parts":[`+strings.Join(parts, ",")+`]}`)
+		return routetest.Obj(t, reg, "GET", "/api/threads/t/context-usage?model="+provider+":m", "", 200).Val("totalTokens").(float64)
+	}
+	tail := `{"type":"text","text":"after"}`
+	if got := total("agent", big, compact(""), big, compact(""), tail); got > 200 {
+		t.Fatalf("an agent's compacted reply counts %v tokens", got)
+	}
+	if got := total("agent", big, compact(""), big); got < 30_000 || got > 60_000 {
+		t.Fatalf("what followed the compaction counts %v tokens", got)
+	}
+	if got := total("agent", big, compact(`,"parentToolCallId":"task"`), tail); got < 30_000 {
+		t.Fatalf("a subagent's compaction dropped the main context: %v", got)
+	}
+	if got := total("plain", big, compact(""), tail); got < 30_000 {
+		t.Fatalf("a plain model gets the whole reply, counted %v", got)
+	}
+}
+
 // TestB49ContextUsageImagesAndExclusions reproduces tangcuyu's report:
 // 4 large (~250KB) base64 PNG screenshots in user messages and tool outputs
 // must price at ~6.4k tokens (not 250k+/101%), real stored provider usage must

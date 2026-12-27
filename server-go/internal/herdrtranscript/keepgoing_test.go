@@ -431,7 +431,8 @@ func TestOngoingNodeSource(t *testing.T) {
 	if err != nil {
 		t.Skip("no Node source here:", err)
 	}
-	src := string(raw)
+	// Wrapping a call across lines does not change the Node/Go contract.
+	src := strings.Join(strings.Fields(string(raw)), "")
 	for _, line := range []string{
 		"export const GOAL_ENDED_SHOWN_MS = 24 * 60 * 60 * 1000;",
 		"const CODEX_COMPLETE_SHOWN_MS = 30 * 60 * 1000;",
@@ -464,7 +465,7 @@ func TestOngoingNodeSource(t *testing.T) {
 		"s.goal = { ...s.goal, status: s.goal.status === 'active' ? 'paused' : s.goal.status, at };",
 		"return agent === 'pi' || agent === 'omp' ? 'pi' : null;",
 	} {
-		if !strings.Contains(src, line) {
+		if !strings.Contains(src, strings.Join(strings.Fields(line), "")) {
 			t.Errorf("keep-going.ts no longer has %q", line)
 		}
 	}

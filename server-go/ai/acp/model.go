@@ -485,6 +485,22 @@ func (m *Model) dispatch(notification *jsjson.Object) {
 	}
 }
 
+// StreamsTool reports whether the running prompt's stream already holds the
+// tool call id, so that the call's next update reaches the caller as a stream
+// part by itself. False between prompts, while a session loads, and for a
+// prompt whose answer is only collected (doGenerate).
+func (m *Model) StreamsTool(id string) bool {
+	m.mu.Lock()
+	em, loading := m.emitter, m.loading
+	m.mu.Unlock()
+	if _, ok := em.(*partQueue); !ok || loading {
+		return false
+	}
+	m.stream.mu.Lock()
+	defer m.stream.mu.Unlock()
+	return m.stream.toolCalls[id] != nil
+}
+
 func (m *Model) setEmitter(e emitter) {
 	m.mu.Lock()
 	m.emitter = e

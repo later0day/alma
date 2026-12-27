@@ -151,17 +151,33 @@ func (c Chat) mapUser() string {
 	return c.Key
 }
 
-// thread is the chat's conversation; a first message, or one after /new,
-// starts it.
+// botOwns is the condition that conversation t is bot's, or no bot's yet: one
+// with guests never gets an owner, the owner's own gets it from its first
+// turn. The chat of a bot that is unknown matches them all.
+func botOwns(bot string) (string, []any) {
+	if bot == "" {
+		return "1", nil
+	}
+	return `COALESCE(CASE WHEN json_valid(t.metadata) THEN json_extract(t.metadata, '$.botChat.botId') END, ?) = ?`, []any{bot, bot}
+}
+
+// thread is the chat's conversation with the bot that answers there now; a
+// first message, or one after /new, starts it. A chat given to another bot
+// goes on in that bot's own conversation, and back in the first one's.
 func (s *Service) thread(ctx context.Context, t Turn) (string, error) {
 	db := s.cfg.DB()
 	if db == nil {
 		return "", errors.New("no database")
 	}
+	bot, err := s.cfg.BotID(ctx, t.Chat)
+	if err != nil {
+		return "", err
+	}
+	own, args := botOwns(bot)
 	var id string
-	err := db.QueryRowContext(ctx, `SELECT m.thread_id FROM channel_mappings m JOIN chat_threads t ON t.id = m.thread_id
-		WHERE m.platform = ? AND m.external_chat_id = ? AND m.external_user_id = ? AND m.is_active = 1 ORDER BY m.updated_at DESC LIMIT 1`,
-		t.Channel, t.Chat.Key, t.Chat.mapUser()).Scan(&id)
+	err = db.QueryRowContext(ctx, `SELECT m.thread_id FROM channel_mappings m JOIN chat_threads t ON t.id = m.thread_id
+		WHERE m.platform = ? AND m.external_chat_id = ? AND m.external_user_id = ? AND m.is_active = 1 AND `+own+` ORDER BY m.updated_at DESC LIMIT 1`,
+		append([]any{t.Channel, t.Chat.Key, t.Chat.mapUser()}, args...)...).Scan(&id)
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return id, err
 	}
@@ -174,14 +190,22 @@ func (s *Service) thread(ctx context.Context, t Turn) (string, error) {
 	return id, err
 }
 
-// endThread is /new.
+// endThread is /new: it ends the conversation with the bot that answers there
+// now, or all of the chat's when that bot is gone.
 func (s *Service) endThread(ctx context.Context, channel string, c Chat) error {
 	db := s.cfg.DB()
 	if db == nil {
 		return errors.New("no database")
 	}
-	_, err := db.ExecContext(ctx, `UPDATE channel_mappings SET is_active = 0, updated_at = ?
-		WHERE platform = ? AND external_chat_id = ? AND external_user_id = ? AND is_active = 1`, stamp(s.cfg.Now()), channel, c.Key, c.mapUser())
+	bot, err := s.cfg.BotID(ctx, c)
+	if err != nil {
+		bot = ""
+	}
+	own, args := botOwns(bot)
+	_, err = db.ExecContext(ctx, `UPDATE channel_mappings SET is_active = 0, updated_at = ?
+		WHERE platform = ? AND external_chat_id = ? AND external_user_id = ? AND is_active = 1
+		AND thread_id IN (SELECT t.id FROM chat_threads t WHERE `+own+`)`,
+		append([]any{stamp(s.cfg.Now()), channel, c.Key, c.mapUser()}, args...)...)
 	return err
 }
 

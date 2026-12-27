@@ -91,6 +91,40 @@ func TestPluginChatThreadOfOthersIsIsolated(t *testing.T) {
 	}
 }
 
+// The persona, the memory and the workspace of a turn are looked up by its
+// thread: the owner's own chat must carry its bot there (#562).
+func TestPluginChatConversationIsTheBots(t *testing.T) {
+	ctx := context.Background()
+	s, db, bot := pluginChatRig(t)
+	id, err := s.pluginChatThread(ctx, pluginTurn(pluginchannels.Chat{Key: "3", Name: "Me", Kind: pluginchannels.Private, Mine: true, Bot: bot.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE chat_threads SET metadata = '{"kept":1}' WHERE id = ?`, id)
+	if b, _ := s.resolveTurnBot(ctx, id, "", ""); b != nil && b.ID == bot.ID {
+		t.Fatal("the thread has a bot already")
+	}
+	for range 2 { // the second turn finds it done
+		if err := s.pluginChatOwn(ctx, db, id, bot.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := s.resolveTurnBot(ctx, id, "", ""); b == nil || b.ID != bot.ID {
+		t.Fatalf("the thread's bot: %+v", b)
+	}
+	soul, mem, who := s.threadBotPrompt(ctx, id)
+	if soul != bot.SoulPath || mem != s.Bots.Registry.MemoryDir(bot) || !strings.Contains(who, "You are Helper (@") {
+		t.Errorf("not the bot's persona: %q %q %.200q", soul, mem, who)
+	}
+	if env := s.botBashEnv(ctx, id); env["ALMA_BOT_ID"] != bot.ID {
+		t.Errorf("commands run as %q", env["ALMA_BOT_ID"])
+	}
+	var meta string
+	if err := db.QueryRow(`SELECT metadata FROM chat_threads WHERE id = ?`, id).Scan(&meta); err != nil || !strings.Contains(meta, `"kept":1`) {
+		t.Errorf("metadata %s %v", meta, err)
+	}
+}
+
 func TestPluginChatBotIsTheChosenOne(t *testing.T) {
 	ctx := context.Background()
 	s, db, bot := pluginChatRig(t)

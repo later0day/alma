@@ -7769,7 +7769,8 @@ The commander, during an operation (this conversation's; --op ID for another):
   answered <id> "<their answer>"     the user answered it in the conversation: close the question
   lesson <callsign> "<what to do differently>"     a rework; the lesson goes with the unit
   watch                              the operation as it stands (shows each member's resolved @base)
-  pause | resume                     hold the squad, or let it go on
+  pause | resume                     hold the squad after the step it is in, or let it go on
+  stop                               stop everybody at once; nobody works until resume
   ops [--squad S]                    operations, newest first
   recruit [--role cmd|eng|rev|sco] [--agent alma|claude|codex|pi|omp|agy|opencode|acp:ID] [--model M] [--base local|ID|LABEL] [--callsign C] [--squad S] [--area DIR]
   unit <callsign> [--agent alma|claude|codex|pi|omp|agy|opencode|acp:ID] [--model M] [--role R] [--base local|none|ID|LABEL] [--note "<text>"]…
@@ -8104,7 +8105,7 @@ Without --squad: the squad of the project this folder is in.`;
         };
         const watchOut = v => {
             const op = v.op;
-            const lines = [`${v.squad.name} · ${op.id} · ${op.phase ?? 'battle'}${op.paused ? ' · PAUSED' : ''}${op.rounds?.length ? ` · round ${op.round}/${op.rounds.length}` : ''} · $${(op.cost ?? 0).toFixed(2)}`];
+            const lines = [`${v.squad.name} · ${op.id} · ${op.phase ?? 'battle'}${op.paused ? (op.pausedWhy === 'stop' ? ' · STOPPED' : ' · PAUSED') : ''}${op.rounds?.length ? ` · round ${op.round}/${op.rounds.length}` : ''} · $${(op.cost ?? 0).toFixed(2)}`];
             for (const m of op.members ?? []) {
                 const baseTag = m.agent === 'alma' ? '' : ` @${m.base || 'local'}`;
                 lines.push(`  ${cap(m.callsign).padEnd(10)} ${m.state.replace('_', ' ').padEnd(9)} ${m.n ? `#${m.n} ` : ''}${m.area ?? ''}${baseTag} · ${Math.round((v.progress[m.callsign] ?? 0) * 100)}% · $${m.cost.toFixed(2)}`);
@@ -8306,8 +8307,13 @@ Without --squad: the squad of the project this folder is in.`;
             return;
         }
         if (sub === 'pause' || sub === 'resume') {
-            const v = await call('POST', '/api/legion/pause', { ...opRef(), paused: sub === 'pause' });
-            console.log(json ? JSON.stringify(v, null, 2) : sub === 'pause' ? 'Paused.' : 'Resumed.');
+            const v = await call('POST', '/api/legion/pause', { ...opRef(), self, paused: sub === 'pause' });
+            console.log(json ? JSON.stringify(v, null, 2) : sub === 'pause' ? 'Paused.' : v.say || 'Resumed.');
+            return;
+        }
+        if (sub === 'stop') {
+            const v = await call('POST', '/api/legion/stop', { ...opRef(), self });
+            console.log(json ? JSON.stringify(v, null, 2) : 'Stopped: nobody works until `alma legion resume`.');
             return;
         }
         if (sub === 'export') {
@@ -8510,7 +8516,7 @@ Without --squad: the squad of the project this folder is in.`;
                 process.exit(1);
             }
             const placed = await leadAutoComputer(computer, workspace, cwd, 'alma lead spawn');
-            const c = await call('POST', '/api/lead/spawn', { lead: needLead(), agent, computer: placed.computer, cwd: placed.cwd ? _path.resolve(placed.cwd) : undefined, workspace: placed.workspace, ...(newWorkspace ? { newWorkspace: true } : {}), projectId, model, effort, ...(isolated ? { isolated: true } : {}), title, brief });
+            const c = await call('POST', '/api/lead/spawn', { lead: needLead(), self, agent, computer: placed.computer, cwd: placed.cwd ? _path.resolve(placed.cwd) : undefined, workspace: placed.workspace, ...(newWorkspace ? { newWorkspace: true } : {}), projectId, model, effort, ...(isolated ? { isolated: true } : {}), title, brief });
             console.log(`Started #${c.n} ${c.title} — ${label(c)}${c.isolated ? ' [isolated]' : ''} (${c.ref})`);
             return;
         }
@@ -8522,7 +8528,7 @@ Without --squad: the squad of the project this folder is in.`;
                 console.error('Usage: alma lead send <thread> [--effort off|low|medium|high|xhigh|max|ultra|persistent] ("<text>" | --file <path|->)');
                 process.exit(1);
             }
-            const o = await call('POST', '/api/lead/send', { lead, child, text, ...(effort ? { effort } : {}) });
+            const o = await call('POST', '/api/lead/send', { lead, self, child, text, ...(effort ? { effort } : {}) });
             if (o.warning) console.error(`⚠️ ${o.warning}`);
             console.log(o.steered ? `Sent to ${child} (it was mid-turn: it reads this now).` : `Sent to ${child}.`);
             return;

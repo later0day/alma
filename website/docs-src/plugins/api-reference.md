@@ -386,7 +386,7 @@ messenger…) to the user's bots. Needs the `channels:register` permission.
 
 The plugin moves plain text and files in both directions. Everything else is Alma's
 and the user's: which chats may write at all, which bot answers in each, whether a group is
-answered only when the bot is mentioned, one conversation per chat, and answering
+answered only when the bot is mentioned, one conversation per chat and bot, and answering
 a message once.
 
 ```typescript

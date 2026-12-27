@@ -239,3 +239,69 @@ func TestCtPluginChannelFiles(t *testing.T) {
 		t.Fatalf("sent: %v", all)
 	}
 }
+
+// The owner's own chat is answered by the bot picked for it, as that bot: its
+// name and its files reach the model, not the default bot's (#562). Another
+// bot starts a conversation of its own there, and the first one's goes on
+// when the chat is given back.
+func TestCtPluginChatBots(t *testing.T) {
+	if ctServer() != "go" {
+		t.Skip("the Go server answers a plugin's chats")
+	}
+	c := newClient(t)
+	llm := ctLLM(t)
+	_, model := ctProvider(t, c, llm, "custom")
+	id := ctPluginID("ct-bots")
+	ctInstallPlugin(t, c, id, map[string]any{"permissions": []any{"channels:register"}}, ctChannelPlugin)
+	channel := "plugin:" + id + ":qq"
+	c.put("/api/settings", map[string]any{"chat": map[string]any{"defaultModel": model}}).Want(200)
+	t.Cleanup(func() { c.put("/api/settings", map[string]any{"pluginChannels": map[string]any{"chats": []any{}}}) })
+	llm.SetDefault(mockllm.Reply{Text: "Aye."})
+	bot := func(name string) string {
+		t.Helper()
+		b := c.post("/api/bots", map[string]any{"name": name, "slug": uniq(strings.ToLower(name))}).Want(200).Obj()
+		bid := str(b["id"])
+		if bid == "" {
+			t.Fatalf("no bot: %v", b)
+		}
+		t.Cleanup(func() { c.del("/api/bots/" + esc(bid)) })
+		return bid
+	}
+	first, second := bot("Quill"), bot("Rook")
+	// ask has bot answer text and gives what the model was sent for it.
+	ask := func(bot, text string) string {
+		t.Helper()
+		c.put("/api/settings", map[string]any{"pluginChannels": map[string]any{"chats": []any{
+			map[string]any{"channel": channel, "chat": "10001/7", "name": "Me", "kind": "private", "mine": true, "bot": bot},
+		}}}).Want(200)
+		got := str(c.post("/api/plugins/execute-command", map[string]any{"commandId": id + ".say", "args": []any{map[string]any{
+			"id": uniq("m"), "account": "10001", "chatId": "7", "kind": "private", "sender": map[string]any{"id": 7, "name": "Ann"}, "text": text,
+		}}}).Want(200).Obj()["result"])
+		if got != "queued" {
+			t.Fatalf("%q: %q", text, got)
+		}
+		var body string
+		eventually(t, 90*time.Second, "the model gets "+text, func() bool {
+			for _, r := range llm.RequestsOf(mockllm.KindChat) {
+				if b := string(r.Body); strings.Contains(b, text) && strings.Contains(b, "channel_context") {
+					body = b
+					return true
+				}
+			}
+			return false
+		})
+		return body
+	}
+	a := ask(first, "first-question")
+	if !strings.Contains(a, "You are Quill (@") {
+		t.Error("the chat's bot does not answer as itself")
+	}
+	b := ask(second, "second-question")
+	if !strings.Contains(b, "You are Rook (@") || strings.Contains(b, "You are Quill (@") || strings.Contains(b, "first-question") {
+		t.Error("the other bot answers as the first, or in its conversation")
+	}
+	a = ask(first, "third-question")
+	if !strings.Contains(a, "You are Quill (@") || !strings.Contains(a, "first-question") || strings.Contains(a, "second-question") {
+		t.Error("the first bot does not go on where it was")
+	}
+}

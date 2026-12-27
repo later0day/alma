@@ -16,7 +16,7 @@ func TestStopReceiptPreservesFrameAndRecordsProvenance(t *testing.T) {
 	s := &Service{}
 	c := &wshub.Client{Request: httptest.NewRequest("GET", "http://localhost/ws/threads", nil)}
 	c.Request.Header.Set("Origin", "http://localhost:23001/private?token=PRIVATE_QUERY")
-	in := []byte(`{"type":"stop_generation","extra":true,"data":{"threadId":"t1","expectedCronGeneration":{"cronRunId":"r1"},"stopOrigin":{"requestId":"native-1-2-3","source":"composer-button","caller":"composer.go:435","prompt":"PRIVATE_PROMPT"}}}`)
+	in := []byte(`{"type":"stop_generation","extra":true,"data":{"threadId":"t1","goesOn":true,"expectedCronGeneration":{"cronRunId":"r1"},"stopOrigin":{"requestId":"native-1-2-3","source":"composer-button","caller":"composer.go:435","prompt":"PRIVATE_PROMPT"}}}`)
 	var logs bytes.Buffer
 	old := log.Writer()
 	log.SetOutput(&logs)
@@ -28,12 +28,13 @@ func TestStopReceiptPreservesFrameAndRecordsProvenance(t *testing.T) {
 			ThreadID string          `json:"threadId"`
 			Expected json.RawMessage `json:"expectedCronGeneration"`
 			Origin   stopTrace       `json:"stopOrigin"`
+			GoesOn   bool            `json:"goesOn"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(out, &f); err != nil {
 		t.Fatal(err)
 	}
-	if !f.Extra || f.Data.ThreadID != "t1" || !strings.Contains(string(f.Data.Expected), "r1") || f.Data.Origin.RequestID != "native-1-2-3" || f.Data.Origin.ClientID != "c4" {
+	if !f.Extra || !f.Data.GoesOn || f.Data.ThreadID != "t1" || !strings.Contains(string(f.Data.Expected), "r1") || f.Data.Origin.RequestID != "native-1-2-3" || f.Data.Origin.ClientID != "c4" {
 		t.Fatalf("lost control or provenance: %s", out)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, f.Data.Origin.ReceivedAt); err != nil {

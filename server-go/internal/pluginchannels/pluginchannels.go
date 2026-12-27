@@ -75,6 +75,8 @@ type Outgoing struct {
 type Config struct {
 	DB       func() *sql.DB
 	Settings func(context.Context) (*jsonx.Object, error)
+	// BotID is the id of the bot that answers in a chat.
+	BotID func(ctx context.Context, c Chat) (string, error)
 	// NewThread makes the conversation of a chat.
 	NewThread func(ctx context.Context, t Turn) (string, error)
 	// Run runs one turn in threadID and returns its answer.

@@ -60,7 +60,9 @@ func (a *App) w4Regenerate(threadID, assistantID string) {
 	}
 	stop := func() error { return nil }
 	if a.generating[threadID] {
-		stop = a.ux34Sender(threadID, sock, "stop_generation", a.stopPayload(threadID, "regenerate"))
+		stopPayload := a.stopPayload(threadID, "regenerate")
+		stopPayload["goesOn"] = true
+		stop = a.ux34Sender(threadID, sock, "stop_generation", stopPayload)
 	}
 	send := a.ux34Sender(threadID, sock, "generate_response", payload) // ux34_side_agent.go
 	go func() {

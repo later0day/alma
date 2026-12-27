@@ -56,6 +56,15 @@ type procLoad struct {
 	inline  bool
 	pending func()
 	loading chan struct{}
+	// at is when the list in hand was asked for, in ms.
+	at float64
+}
+
+// listedAt is when the process list in hand was asked for; 0 for none.
+func (s *CoreSource) listedAt() float64 {
+	s.procs.mu.Lock()
+	defer s.procs.mu.Unlock()
+	return s.procs.at
 }
 
 var errNoAttach = &RPCError{Code: "method_not_found", Message: "this core client can't attach to terminals"}
@@ -108,8 +117,12 @@ func (s *CoreSource) askProcesses() {
 	done := make(chan struct{})
 	run := func() {
 		defer close(done)
+		asked := s.now()
 		if p, err := list(); err == nil {
 			s.Claude.SetProcesses(p)
+			l.mu.Lock()
+			l.at = asked
+			l.mu.Unlock()
 		}
 	}
 	l.loading = done

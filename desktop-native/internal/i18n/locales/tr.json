@@ -4248,6 +4248,7 @@
       },
       "channels": "Kanallar",
       "channelsHint": "Buradaki sohbetler, Alma'da bu botun konuşmasını devam ettirir — her yerde tek bir bağlam.",
+      "pluginChatsHint": "Eklenti sohbetleri botla ayrı bir konuşma sürdürür.",
       "unbind": "Bağlantıyı Kes",
       "noChannels": "Henüz sohbet yok — önce Telegram, Discord, Feishu veya WeChat botuna mesaj gönderin.",
       "bindById": "Sohbet ID'siyle ekle…",
@@ -7351,6 +7352,9 @@
       "forceQuit": "Zorla Çık (⌥⌘Esc)",
       "lockScreen": "Ekranı Kilitle (⌃⌘Q)",
       "stats": "İstatistikleri Göster",
+      "privacy": "Gizlilik Ekranı",
+      "privacyLifted": "Bilgisayarda kapatıldı",
+      "privacyFailed": "Bu bilgisayar gizlilik ekranını açamadı",
       "openInBrowser": "Tarayıcıda Aç",
       "substitutes": "⌥Tab ⌘Tab'ı, ⌃⌘Space ⌘Space'ı gönderir",
       "offline": "Uzakta",
@@ -8095,7 +8099,8 @@
       "last": "Son operasyon",
       "mvp": "MVP {{name}}",
       "retreat": "Geri çekil",
-      "paused": "Duraklatıldı"
+      "paused": "Duraklatıldı",
+      "stopped": "Durduruldu"
     },
     "role": {
       "cmd": "Komutan",
@@ -8169,7 +8174,27 @@
       "pick": "Seç",
       "title": "{{name}} artık {{rank}}",
       "desc": "Bir yetenek seçin; her operasyona uygulanır.",
-      "skip": "Geç"
+      "skip": "Geç",
+      "text": {
+        "tests-first": "Teslim etmeden önce kendi bölümünün testlerini çalıştırır ve kaçının geçtiğini söyler.",
+        "small-diffs": "Her commit tek bir işe odaklanır; araya başka değişiklik girmez.",
+        "read-neighbours": "Değiştirmeden önce çağırdığı arayüzleri okur.",
+        "ask-with-options": "Takılınca durmak yerine iki seçenekle bir kez sorar.",
+        "steps": "İşi tek tek kontrol edilebilecek adımlara böler.",
+        "notes": "Neyin neden değiştiğini anlatan üç satırlık not bırakır.",
+        "migrations": "Her şema değişikliğine bir migration ekler.",
+        "run-all": "Yalnızca değişenleri değil, her hedefi kendisi çalıştırır.",
+        "one-list": "Sorunları tek tek değil, tek bir listede geri gönderir.",
+        "diff-first": "Bir şey çalıştırmadan önce tüm diff’i okur.",
+        "edge-cases": "Değişen her yolu boş, çok büyük ve Unicode girdilerle dener.",
+        "map-tests": "Her bölümün test komutunu ve ne kadar sürdüğünü listeler.",
+        "hot-files": "Birden çok üyenin dokunacağı dosyaları belirtir.",
+        "entry-points": "Haritayı klasör ağacından değil, giriş noktalarından başlatır.",
+        "contracts-first": "Ortak arayüzleri, üzerlerine iş yapılmadan önce 1. turda sabitler.",
+        "fewer-asks": "Kullanıcıya sorulacakları tek bir istekte toplar.",
+        "budget-check": "Her turda harcamayı kontrol eder, aşmadan önce planı kısaltır.",
+        "parallel": "Birbirine bağlı olmayan tüm üyeleri aynı anda başlatır."
+      }
     },
     "busyShort": "Operasyon içinde",
     "unit": {
@@ -8251,6 +8276,9 @@
       "ignore": "Bırak"
     },
     "pause": "Tümünü duraklat",
+    "pauseTip": "Herkes o anki adımını bitirir, sonra bekler.",
+    "stop": "Tümünü durdur",
+    "stopTip": "Herkesin o anki işini hemen bitirir. Siz devam ettirene kadar kimse çalışmaz.",
     "resume": "Devam et",
     "ask": {
       "title": "sorar",
@@ -8276,6 +8304,7 @@
       "reinforce": "{{name}} destekleniyor",
       "withdraw": "çekildi",
       "paused": "Takım duraklatıldı",
+      "stopped": "Takım durduruldu",
       "resumed": "Takım devam etti",
       "failed": "Değerlendirme: {{n}} / {{of}} hedef başarısız",
       "debrief": "Değerlendirme"

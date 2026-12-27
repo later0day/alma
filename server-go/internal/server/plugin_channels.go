@@ -39,6 +39,7 @@ func (s *Server) newPluginChannels() *pluginchannels.Service {
 	return pluginchannels.New(pluginchannels.Config{
 		DB:         s.DB,
 		Settings:   s.Settings.Stored,
+		BotID:      s.pluginChatBotID,
 		NewThread:  s.pluginChatThread,
 		Run:        s.pluginChatTurn,
 		Transcribe: s.pluginChatHear,
@@ -169,6 +170,39 @@ func (s *Server) pluginChatBot(ctx context.Context, c pluginchannels.Chat) (*bot
 	return b, nil
 }
 
+func (s *Server) pluginChatBotID(ctx context.Context, c pluginchannels.Chat) (string, error) {
+	bot, err := s.pluginChatBot(ctx, c)
+	if err != nil || bot == nil {
+		return "", err
+	}
+	return bot.ID, nil
+}
+
+// pluginChatOwn makes the conversation the bot's: its persona, memory and
+// workspace are looked up by the thread, not by the turn (#562).
+func (s *Server) pluginChatOwn(ctx context.Context, db *sql.DB, threadID, botID string) error {
+	var owner sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.botChat.botId') END FROM chat_threads WHERE id = ?`, threadID).Scan(&owner); err != nil {
+		return err
+	}
+	if owner.String == botID {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	own, meta, upd := jsonx.NewObject(), jsonx.NewObject(), jsonx.NewObject()
+	own.Set("botId", botID)
+	meta.Set("botChat", own)
+	upd.Set("metadata", meta)
+	if _, err := threadshttp.UpdateThread(tx, threadID, upd, true); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // pluginChatThread makes a chat's conversation. One with other people in it is
 // isolated (no persona file, profile, memories or crew in its prompt) and
 // incognito (nothing it says becomes a memory), or it is not made at all.
@@ -225,6 +259,11 @@ func (s *Server) pluginChatTurn(ctx context.Context, threadID string, t pluginch
 	bot, err := s.pluginChatBot(ctx, t.Chat)
 	if err != nil {
 		return answer, err
+	}
+	if bot != nil && !t.Chat.Guest() {
+		if err := s.pluginChatOwn(ctx, db, threadID, bot.ID); err != nil {
+			return answer, err
+		}
 	}
 	model, err := s.pluginChatModel(ctx, db, threadID, bot, t.Chat.Tools)
 	if err != nil {
