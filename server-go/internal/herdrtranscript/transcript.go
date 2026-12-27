@@ -761,7 +761,7 @@ func (p *parser) done() []*Item {
 
 // setResult writes a call's result the way all three parsers do.
 func setResult(tool *Tool, text string, images []Image, isError any) {
-	tool.set("result", orUndef(truncate(text, 6000)))
+	tool.set("result", orUndef(truncateResult(text, 6000)))
 	if len(images) > 0 {
 		tool.set("result_images", images)
 	} else {

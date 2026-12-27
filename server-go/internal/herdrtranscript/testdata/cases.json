@@ -1704,6 +1704,13 @@
    "cuts": [
     357
    ]
+  },
+  {
+   "name": "claude-sent/before",
+   "op": "before",
+   "file": "claude-sent.jsonl",
+   "end": -1,
+   "want": 400
   }
  ]
 }

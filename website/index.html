@@ -505,66 +505,86 @@
                 font-size: 13px;
             }
 
-            /* ---- Sponsors: one hairline strip of five seats, divided like .points ---- */
+            /* ---- Sponsors: a row each, at the sizes of magpie's home page ---- */
             .sponsors {
                 margin-top: 8px;
+                text-align: center;
             }
-            .sponsors-head {
-                display: flex;
-                justify-content: space-between;
-                gap: 16px;
-                margin-bottom: 10px;
+            .sponsors-by {
+                margin-bottom: 14px;
                 color: var(--muted);
-                font-size: 13px;
-            }
-            .sponsors-head a {
-                text-decoration: none;
-                transition: color 0.15s ease;
+                font-size: 12px;
             }
             .seats {
                 display: grid;
-                grid-template-columns: repeat(30, minmax(0, 1fr));
-                gap: 1px;
-                overflow: hidden;
-                border: 1px solid var(--line);
-                border-radius: var(--r-lg);
-                background: var(--line);
+                gap: 12px;
             }
             .seat {
-                grid-column: span 6;
                 display: flex;
-                flex-direction: column;
                 align-items: center;
-                justify-content: center;
-                gap: 10px;
-                min-height: 76px;
-                padding: 16px;
+                gap: 20px;
+                min-height: 62px;
+                padding: 12px 20px 12px 22px;
+                border: 1px solid var(--line);
+                border-radius: 14px;
                 background: var(--card);
                 color: var(--fg-2);
-                font-size: 12.5px;
-                line-height: 1.45;
-                text-align: center;
-                text-wrap: balance;
+                font-size: 14px;
+                line-height: 1.5;
+                text-align: left;
                 text-decoration: none;
-                transition:
-                    background-color 0.15s ease,
-                    color 0.15s ease;
+                transition: border-color 0.15s ease;
             }
-            .seat img {
-                width: auto;
-                max-width: 140px;
-                height: 40px;
-                object-fit: contain;
+            .seat img,
+            .seat b {
+                flex: none;
+                width: 124px;
+                height: auto;
             }
-            .seat-open {
-                color: var(--faint);
+            .seat b {
+                color: var(--muted);
+                font-weight: 500;
+                text-align: center;
+            }
+            .seat span {
+                flex: 1;
+                padding-left: 20px;
+                border-left: 1px solid var(--line);
+            }
+            .seat .ic {
+                flex: none;
+                color: var(--muted);
+                transition: color 0.15s ease;
+            }
+            .sponsors-more {
+                display: inline-block;
+                margin-top: 10px;
+                color: var(--muted);
+                font-size: 12.5px;
+                text-decoration: none;
+                transition: color 0.15s ease;
+            }
+            @media (max-width: 560px) {
+                .seat {
+                    flex-direction: column;
+                    gap: 10px;
+                    padding: 16px 20px;
+                    text-align: center;
+                }
+                .seat span {
+                    padding-left: 0;
+                    border-left: 0;
+                }
+                .seat .ic {
+                    display: none;
+                }
             }
             @media (hover: hover) and (pointer: fine) {
-                .sponsors-head a:hover {
-                    color: var(--fg);
-                }
                 .seat:hover {
-                    background: var(--card-2);
+                    border-color: var(--faint);
+                }
+                .seat:hover .ic,
+                .sponsors-more:hover {
                     color: var(--fg);
                 }
             }
@@ -1085,13 +1105,6 @@
                 .remote {
                     grid-template-columns: 1fr;
                 }
-                /* Five seats in two rows: three, then two */
-                .seat {
-                    grid-column: span 10;
-                }
-                .seat:nth-child(n + 4) {
-                    grid-column: span 15;
-                }
                 .remote-frame {
                     border-right: 0;
                     border-bottom: 1px solid var(--line-2);
@@ -1144,17 +1157,6 @@
                 .phones {
                     grid-auto-columns: 68%;
                 }
-                /* Two, two, then the fifth across */
-                .seat,
-                .seat:nth-child(n + 4) {
-                    grid-column: span 15;
-                }
-                .seat:nth-child(5) {
-                    grid-column: 1 / -1;
-                }
-                .seat {
-                    min-height: 60px;
-                }
                 .dl-row {
                     flex-direction: column;
                     align-items: flex-start;
@@ -1197,7 +1199,6 @@
         <svg width="0" height="0" style="position: absolute" aria-hidden="true">
             <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
             <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></symbol>
-            <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
             <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></symbol>
             <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></symbol>
             <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M8 8h8" /><path d="M8 12h5" /></symbol>
@@ -1263,7 +1264,7 @@
                         <a href="https://testflight.apple.com/join/rSzrhtBH" class="btn btn-outline" id="hero-mobile" target="_blank" rel="noopener"
                             ><span data-i18n="hero.beta">iPhone beta</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
                         ></a>
-                        <a href="https://github.com/yetone/alma-releases/releases/download/android-v10.87/Alma-10.87.apk" class="btn btn-outline" id="hero-android"
+                        <a href="https://github.com/yetone/alma-releases/releases/download/android-v10.89/Alma-10.89.apk" class="btn btn-outline" id="hero-android"
                             ><svg class="ic" aria-hidden="true"><use href="#i-download" /></svg><span data-i18n="hero.android">Android APK</span></a
                         >
                     </span>
@@ -1272,38 +1273,29 @@
             </section>
 
             <!--
-                Sponsors: five seats, in the order they went live. A new sponsor takes the first
-                open seat: replace that <a> with
+                Sponsors: five seats, a row each, in the order they went live. A new sponsor goes
+                above the open seat:
                     <a class="seat" href="https://…" target="_blank" rel="noopener sponsored">
                         <img class="light-img" src="/assets/sponsors/acme.svg" alt="Acme" />
                         <img class="dark-img" src="/assets/sponsors/acme-dark.svg" alt="Acme" />
-                        <span>One line, 48 characters at most</span>
+                        <span>One line about it</span>
+                        <svg class="ic"><use href="#i-arrow-right" /></svg>
                     </a>
                 and give the span its i18n key, with the Chinese line in the ZH dictionary below.
+                Count the open seat's number down in both languages; with five sponsors, take
+                the open seat out.
                 The README has its own six seats.
             -->
             <aside class="wrap sponsors" aria-label="Sponsors">
-                <div class="sponsors-head">
-                    <span data-i18n="sponsor.by">Sponsors</span>
-                    <a href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" data-i18n="sponsor.become">Become a sponsor</a>
-                </div>
+                <p class="sponsors-by" data-i18n="sponsor.by">Sponsors</p>
                 <div class="seats">
-                    <a class="seat seat-open" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" tabindex="-1" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-plus" /></svg
-                    ></a>
-                    <a class="seat seat-open" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" tabindex="-1" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-plus" /></svg
-                    ></a>
-                    <a class="seat seat-open" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" tabindex="-1" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-plus" /></svg
-                    ></a>
-                    <a class="seat seat-open" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" tabindex="-1" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-plus" /></svg
-                    ></a>
-                    <a class="seat seat-open" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" tabindex="-1" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-plus" /></svg
-                    ></a>
+                    <a class="seat" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma">
+                        <b data-i18n="sponsor.logo">Your logo</b>
+                        <span data-i18n="sponsor.open">5 seats open</span>
+                        <svg class="ic"><use href="#i-arrow-right" /></svg>
+                    </a>
                 </div>
+                <a class="sponsors-more" href="mailto:yetoneful@gmail.com?subject=Sponsoring%20Alma" data-i18n="sponsor.become">Become a sponsor</a>
             </aside>
 
             <div class="hero-shot reveal">
@@ -1394,7 +1386,7 @@
                             <a href="https://testflight.apple.com/join/rSzrhtBH" class="btn btn-primary btn-sm" target="_blank" rel="noopener"
                                 ><span data-i18n="ios.cta">Join on TestFlight</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
                             ></a>
-                            <a href="https://github.com/yetone/alma-releases/releases/download/android-v10.87/Alma-10.87.apk" class="btn btn-outline btn-sm"
+                            <a href="https://github.com/yetone/alma-releases/releases/download/android-v10.89/Alma-10.89.apk" class="btn btn-outline btn-sm"
                                 ><svg class="ic" aria-hidden="true"><use href="#i-download" /></svg><span data-i18n="dl.apk">Download APK</span></a
                             >
                         </div>
@@ -1650,7 +1642,7 @@
                         </div>
                         <div class="dl-links">
                             <span class="hint" data-i18n="dl.pairs">Pairs with Alma on your computer</span>
-                            <a class="download-btn" href="https://github.com/yetone/alma-releases/releases/download/android-v10.87/Alma-10.87.apk">
+                            <a class="download-btn" href="https://github.com/yetone/alma-releases/releases/download/android-v10.89/Alma-10.89.apk">
                                 <span data-i18n="dl.apk">Download APK</span><span class="meta">.apk</span>
                             </a>
                         </div>
@@ -1700,6 +1692,8 @@
                 'hero.note': 'herdr 客户端支持 macOS、Windows、Linux、iPhone 和 Android · 支持 OpenAI、Anthropic、Gemini、DeepSeek、OpenRouter 及任何兼容 API',
                 'sponsor.by': '赞助商',
                 'sponsor.become': '成为赞助商',
+                'sponsor.logo': '你的 Logo',
+                'sponsor.open': '还有 5 个席位',
                 'agents.eyebrow': 'herdr 图形客户端',
                 'agents.title': '你的编程 Agent，<em>读起来就像对话。</em>',
                 'agents.lead':

@@ -1057,6 +1057,9 @@ struct HerdrToolCall: Hashable, Sendable {
     var done: Bool
     /// A background job's start, so its card can say how long it ran.
     var startedAt: Date?
+    /// The files it gave the user with `alma send`. Read once: the chat asks
+    /// each time it draws.
+    private(set) var sent: [HerdrSent.Sent] = []
 
     init?(_ j: JSONValue) {
         guard let id = j["id"]?.string, let name = j["name"]?.string else { return nil }
@@ -1071,6 +1074,7 @@ struct HerdrToolCall: Hashable, Sendable {
         startedAt = j["started_at"]?.string.flatMap {
             (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)) ?? (try? Date.ISO8601FormatStyle().parse($0))
         }
+        sent = HerdrSent.sends(self)
     }
 
     func string(_ key: String) -> String? { input[key]?.string }

@@ -494,6 +494,7 @@ import {
     initializeCapabilitiesCache,
     isCapabilitiesCacheReady,
     calculateCost,
+    calculateCostOfTotals,
     findUserCapabilities,
     acpCatalogCapabilities,
     type ModelCapabilities,
@@ -10036,7 +10037,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         return rows.reduce(
                             (n, r) =>
                                 n +
-                                calculateCost(
+                                calculateCostOfTotals(
                                     { inputTokens: r.inputTokens, outputTokens: r.outputTokens, cachedInputTokens: r.cachedTokens, cacheWriteInputTokens: r.cacheWriteTokens },
                                     r.model ? this.resolveModelPricing(r.model) : undefined
                                 ).totalCost,
@@ -44938,7 +44939,7 @@ ${result.logs}
                 }
                 const pricing = this.resolveModelPricing(model);
                 if (!pricing) return 0;
-                return calculateCost(
+                return calculateCostOfTotals(
                     {
                         inputTokens: usage.inputTokens ?? 0,
                         outputTokens: usage.outputTokens ?? 0,
@@ -47184,7 +47185,7 @@ Return a JSON array of 4-5 suggestion strings.`;
                     cachedInputTokens: row.cachedTokens,
                     cacheWriteInputTokens: row.cacheWriteTokens,
                 };
-                const costResult = calculateCost(tokenUsage, pricing);
+                const costResult = calculateCostOfTotals(tokenUsage, pricing);
                 const cost = costResult.totalCost;
                 const pricingStatus = pricingCacheReady ? pricingStatusOf(pricing) : 'unknown';
 

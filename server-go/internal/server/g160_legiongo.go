@@ -377,7 +377,7 @@ func almaCost(ctx context.Context, db *sql.DB, threadID string, since int64, pri
 	}
 	total := 0.0
 	for _, r := range list {
-		total += legion.Cost(r.u, price(r.model))
+		total += legion.CostOfTotals(r.u, price(r.model))
 	}
 	return total, nil
 }
