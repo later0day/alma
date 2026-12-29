@@ -32,6 +32,7 @@ describe('the prompt of a plain chat', () => {
         for (const s of ['Bash', 'alma ', '<notification_protocol>', 'EMOTION SYSTEM', 'ACTIVE TASKS', 'SELFIE', 'PERSONALITY EVOLUTION', 'you can update this file', 'Write to it']) {
             expect(all, s).not.toContain(s);
         }
+        expect(p.once).toBeUndefined();
     });
 
     it('keeps who the user is, the soul, the security rules and what is remembered', () => {

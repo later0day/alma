@@ -324,6 +324,8 @@ type leadRec struct {
 	Held             bool // the user stopped it with everybody in it (hold.go)
 	Created, Updated int64
 	Children         []*childRec
+	// LastN is the highest number a deleted thread had: none gets it again.
+	LastN int
 }
 
 type handoffRec struct {
@@ -631,7 +633,7 @@ func parseStore(b []byte, s *Service) bool {
 			continue
 		}
 		l := &leadRec{Ref: str(lo.Val("ref")), Title: str(lo.Val("title")), Goal: str(lo.Val("goal")), Active: lo.Val("active") == true, Held: lo.Val("held") == true,
-			Created: int64(num(lo.Val("createdAt"))), Updated: int64(num(lo.Val("updatedAt")))}
+			Created: int64(num(lo.Val("createdAt"))), Updated: int64(num(lo.Val("updatedAt"))), LastN: int(num(lo.Val("lastN")))}
 		if l.Ref == "" {
 			l.Ref = k
 		}
@@ -714,6 +716,9 @@ func (s *Service) storeJSON() *jsonx.Object {
 		o.Set("active", l.Active)
 		if l.Held {
 			o.Set("held", true)
+		}
+		if l.LastN > 0 {
+			o.Set("lastN", l.LastN)
 		}
 		o.Set("createdAt", l.Created)
 		o.Set("updatedAt", l.Updated)
@@ -1067,6 +1072,25 @@ func (s *Service) AllAlmaPairs() [][2]string {
 		}
 	}
 	return out
+}
+
+// HerdrPairs puts the pane of each herdr thread still on a lead's list in out
+// with the lead's pane, both on this computer.
+func (s *Service) HerdrPairs(out map[string]string) {
+	s.lock()
+	defer s.mu.Unlock()
+	for _, k := range s.order {
+		l := s.leads[k]
+		lp := ParseRef(l.Ref)
+		if lp == nil || lp.Kind != "herdr" || lp.ComputerID != "" {
+			continue
+		}
+		for _, c := range l.Children {
+			if cp := ParseRef(c.Ref); !c.Archived && cp != nil && cp.Kind == "herdr" && cp.ComputerID == "" && cp.Pane != lp.Pane {
+				out[cp.Pane] = lp.Pane
+			}
+		}
+	}
 }
 
 // IsAlmaChild reports whether threadID is an Alma child belonging to any Lead
@@ -1535,6 +1559,9 @@ func (s *Service) view(ctx context.Context, c *childRec) *jsonx.Object {
 		o.Set("isolated", true)
 	}
 	o.Set("open", openOf(c.Ref, c.Computer))
+	if _, ok := s.host().(ChildDeleter); ok {
+		o.Set("deletable", true) // an older server has no /api/lead/delete
+	}
 	return o
 }
 
@@ -1605,7 +1632,7 @@ func (s *Service) leadFor(b *jsonx.Object, childKey string) (*leadRec, error) {
 }
 
 func nextN(l *leadRec) int {
-	n := 0
+	n := l.LastN
 	for _, c := range l.Children {
 		n = max(n, c.N)
 	}

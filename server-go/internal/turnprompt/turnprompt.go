@@ -132,6 +132,10 @@ type Facts struct {
 	// in or a bot room draws no stocking for the marker, and nobody greets a
 	// headless run.
 	ChristmasOff bool `json:"christmasOff,omitempty"`
+	// ChannelChat: a chat app answers in this thread (Telegram, Discord, …):
+	// no `alma://` links, which only Alma opens, and no Markdown links, which
+	// most channels' own rules forbid.
+	ChannelChat bool `json:"channelChat,omitempty"`
 }
 
 // withoutEvolution is turn-prompt.ts withoutEvolution: soulContext without
@@ -148,6 +152,9 @@ type Prompt struct {
 	SystemPrompt      string `json:"systemPrompt"`
 	DynamicContext    string `json:"dynamicContext"`
 	FileMemoryContext string `json:"fileMemoryContext"`
+	// Once are blocks the dynamic context carries only when the history does
+	// not (turnprep.Head.Once).
+	Once []string `json:"once,omitempty"`
 }
 
 var weekdays = [...]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
@@ -296,7 +303,10 @@ func Assemble(f *Facts) Prompt {
 	if f.Headless {
 		sp.WriteString(head + headlessRunText + p.SecurityContext + soul + p.UserContext + skillsFirstText)
 	} else {
-		sp.WriteString(head + p.SecurityContext + soul + p.UserContext + globalConfigText + skillsFirstText + deepLinksText)
+		sp.WriteString(head + p.SecurityContext + soul + p.UserContext + globalConfigText + skillsFirstText)
+		if !f.ChannelChat {
+			sp.WriteString(deepLinksText)
+		}
 		sp.WriteString(notificationText)
 	}
 	if f.CrewCatalog != "" {
@@ -319,9 +329,10 @@ func Assemble(f *Facts) Prompt {
 		threadNote = "\n\nTHREAD ID - Your current thread ID is: " + f.ThreadID +
 			". Use this when creating thread-specific files (e.g., .alma/todos-" + f.ThreadID + ".md)." + threadNote
 	}
-	moodText := f.Mood.EmotionPrompt + f.Mood.FatiguePrompt + p.SelfiePrompt
-	if plain || f.ACP {
-		moodText = ""
+	var moodText string
+	var once []string
+	if !plain && !f.ACP {
+		moodText, once = splitMood(f.Mood.EmotionPrompt, f.Mood.FatiguePrompt, p.SelfiePrompt)
 	}
 	dynamic := dateReminder +
 		moodText +
@@ -352,7 +363,7 @@ func Assemble(f *Facts) Prompt {
 	if bp := strings.TrimSpace(f.BotIdentityPrompt); bp != "" {
 		sp.WriteString("\n\n" + bp)
 	}
-	return Prompt{SystemPrompt: sp.String(), DynamicContext: dynamic, FileMemoryContext: p.FileMemoryContext}
+	return Prompt{SystemPrompt: sp.String(), DynamicContext: dynamic, FileMemoryContext: p.FileMemoryContext, Once: once}
 }
 
 // acpHead is turn-prompt.ts's head for an ACP agent: identity, system info,
@@ -563,6 +574,7 @@ func (b *Bridge) Gather(req Request) (*Facts, error) {
 	if req.Isolated {
 		f.BotIdentityPrompt = ""
 	}
+	f.ChannelChat = answersInChannel(db, req.ThreadID)
 	f.ChristmasOff = req.Headless || noStocking(db, req.ThreadID, strings.TrimSpace(req.BotIdentityPrompt) != "")
 	if f.Platform == "windows" {
 		f.Platform = "win32"
@@ -617,13 +629,19 @@ func (b *Bridge) Gather(req Request) (*Facts, error) {
 // app (Telegram, Discord, …), or a bot room, whose members answer each
 // other. A bot anywhere but in its own DM is in a room.
 func noStocking(db *sql.DB, threadID string, bot bool) bool {
-	has := func(q string) bool {
-		var one int
-		return threadID != "" && db.QueryRow(q, threadID).Scan(&one) == nil
-	}
-	return has(`SELECT 1 FROM channel_mappings WHERE thread_id = ? LIMIT 1`) ||
-		has(`SELECT 1 FROM bot_rooms WHERE thread_id = ? LIMIT 1`) ||
-		bot && !has(`SELECT 1 FROM bots WHERE dm_thread_id = ? LIMIT 1`)
+	return answersInChannel(db, threadID) ||
+		threadHasRow(db, `SELECT 1 FROM bot_rooms WHERE thread_id = ? LIMIT 1`, threadID) ||
+		bot && !threadHasRow(db, `SELECT 1 FROM bots WHERE dm_thread_id = ? LIMIT 1`, threadID)
+}
+
+// answersInChannel: a chat app answers in this thread.
+func answersInChannel(db *sql.DB, threadID string) bool {
+	return threadHasRow(db, `SELECT 1 FROM channel_mappings WHERE thread_id = ? LIMIT 1`, threadID)
+}
+
+func threadHasRow(db *sql.DB, q, threadID string) bool {
+	var one int
+	return threadID != "" && db.QueryRow(q, threadID).Scan(&one) == nil
 }
 
 // ServeHTTP is the bridge.

@@ -14,7 +14,7 @@
 //	             + channel.system
 //	             + (project != "" ? "\n\n" + project : "")
 //	dynamicContext = prompt.dynamicContext + channel.dynamic + guide.clues
-//	once = [skills.picked, ...referenceContextBlocks(refs)]
+//	once = [...prompt.once, skills.picked, <time_clues>, ...referenceContextBlocks(refs)]
 //
 // Go composes the same from its own answers (ComposeHead). Node tags both
 // frames with one prepareId; Go keeps the turn_prompt answer until the
@@ -114,6 +114,14 @@ func ComposeHead(prompt, guide *jsonx.Object) (*Head, string) {
 	if !ok1 || !ok2 {
 		return nil, "prompt"
 	}
+	// The mood's rules (turnprompt.Prompt.Once).
+	if l, _ := bo.Val("once").([]any); len(l) > 0 {
+		for _, b := range l {
+			if s, _ := b.(string); s != "" {
+				once = append(once, s)
+			}
+		}
+	}
 	g, ok := jsonx.AsObject(guide)
 	if !ok {
 		return nil, "guide"
@@ -134,15 +142,15 @@ func ComposeHead(prompt, guide *jsonx.Object) (*Head, string) {
 	if !ok || !isObj {
 		return nil, "skills"
 	}
-	if ids, _ := sko.Val("skillIds").([]any); len(ids) > 0 {
-		p, isStr := sko.Val("prompt").(string)
-		if !isStr {
-			return nil, "skills"
-		}
+	p, isStr := sko.Val("prompt").(string)
+	if !isStr {
+		return nil, "skills"
+	}
+	if p != "" {
 		sys += p
-		if picked, _ := sko.Val("picked").(string); picked != "" {
-			once = append(once, picked)
-		}
+	}
+	if picked, _ := sko.Val("picked").(string); picked != "" {
+		once = append(once, picked)
 	}
 	// channel: asked only for a channel source; absent means no channel text.
 	if prompt.Has("channel") {

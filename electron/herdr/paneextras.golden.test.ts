@@ -158,6 +158,8 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
         return has('piRuns', id);
     };
     s.piGoalGoesOn = (id: string) => has('piGoal', id);
+    s.panePermissionMode = (id: string) => env.perm?.[id];
+    s.paneHealthOf = () => ({ limit: null, disc: null, bareShell: false });
     s.subagentsRunning = (id: string) => has('subagents', id);
     s.sessionTitle = () => null;
     s.paneTurns.get = (id: string, session: string | null | undefined) => {

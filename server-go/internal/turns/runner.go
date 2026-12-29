@@ -106,6 +106,9 @@ type Runner struct {
 	// IAB is the Go server's in-app browser host (nil, or a nil result:
 	// none, and the Browser* tools go through Node).
 	IAB func() IABHost
+	// Browser is where the Browser* tools go when that is not IAB: a server
+	// without the desktop app has a browser of its own (nil: IAB).
+	Browser func() IABHost
 	// ChromeRelay is the Go server's Chrome extension hub (nil, or a nil
 	// result: Node runs the ChromeRelay* tools).
 	ChromeRelay func() ChromeRelayHost
@@ -489,7 +492,7 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 		entry, _ := rawModelEntry(p.ModelID, availableModels.String)
 		headers := withSessionHeaders(modelHeaders(entry, parseCustomHeaders(customHeaders.String)), base, p.ThreadID)
 		sdkH, hErr := sdkHeaders(headers)
-		fetch := withModelExtraBody(entry, fetch)
+		fetch := withModelExtraBody(entry, withCustomUserAgent(headers, fetch))
 		if hErr != nil {
 			// #7: the SDK's getHeaders throws Headers' TypeError inside
 			// doStream, before any fetch (ALMA_NODE_CUSTOM_HEADERS=1 keeps
