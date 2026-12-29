@@ -136,3 +136,34 @@ watchdog/async flush. Retain the original default-limit restoration and
 failure assertion, and also require the exact original generation and a
 single dispatch to survive the unlimited interval. The test timeout and
 production cron behavior stay unchanged.
+
+## A successful download step left an incomplete extraction
+
+The 0.4.3193 dev Intel acceptance failed before running the app: its
+`build/accept/SHA256SUMS` was missing even though `download-artifact@v4`
+reported success. Its log stopped after starting the download, without the
+normal completion/digest messages. The Linux producer had uploaded six
+files. An independent full download matched the 551,224,062-byte artifact's
+GitHub SHA-256; the root checksum manifest and all five checksummed files
+were present and their hashes matched. The producer's archive was intact.
+
+This matches actions/toolkit#2124: the artifact SDK's timeout callback
+destroyed the response without rejecting the enclosing promise, so an
+interrupted download could silently exit without retrying. The old v4
+action bundles the affected 2.3.x SDK line. Reuse the upstream repair by
+pinning download-artifact v8.0.2 at
+`9000827ccba6bdab643e8b6fd33ac0654aef8333` (Node 24, artifact SDK 6.3.1),
+for both helper staging and final-package acceptance. Its single-artifact
+extraction remains direct to the requested path and supports the existing
+upload-artifact v4 ZIPs. Keep the checksum manifest and all real-Mac checks
+mandatory; never regenerate a missing manifest on the acceptance runner.
+
+The manual macOS 26 runs had meanwhile passed complete ARM and Intel
+acceptance and acquired runners where repeated macOS 15 jobs were cancelled
+before execution. Prefer the verified macOS 26 pools for the next runs and
+retain macOS 15 as a manual choice. This is a pool preference, not a claim
+that image selection guarantees capacity. Test cases, timeouts, Linux build
+commands, signing and native-load checks remain unchanged.
+
+Upstream fix: https://github.com/actions/toolkit/pull/2124
+Pinned release: https://github.com/actions/download-artifact/releases/tag/v8.0.2

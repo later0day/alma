@@ -6,17 +6,17 @@ on:
       macos_arm_runner:
         description: Native arm64 acceptance runner
         type: choice
-        default: macos-15
+        default: macos-26
         options:
-          - macos-15
           - macos-26
+          - macos-15
       macos_intel_runner:
         description: Native Intel acceptance runner
         type: choice
-        default: macos-15-intel
+        default: macos-26-intel
         options:
-          - macos-15-intel
           - macos-26-intel
+          - macos-15-intel
   push:
     branches: [dev, main, 'integrate/full-linux-macos-*']
     paths:
@@ -127,7 +127,7 @@ jobs:
         with:
           node-version: 22.23.4
           cache: pnpm
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-helpers
           path: build
@@ -201,14 +201,16 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: ${{ inputs.macos_arm_runner || 'macos-15' }}
+            runner: ${{ inputs.macos_arm_runner || 'macos-26' }}
           - arch: amd64
-            runner: ${{ inputs.macos_intel_runner || 'macos-15-intel' }}
+            runner: ${{ inputs.macos_intel_runner || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      # The v4 artifact SDK can exit successfully after a stream timeout,
+      # leaving an incomplete extraction (actions/toolkit#2124).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-full-${{ matrix.arch }}
           path: build/accept
