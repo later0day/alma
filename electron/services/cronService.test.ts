@@ -991,10 +991,15 @@ describe('cron run time limit and failure notices', () => {
     it('raising the limit extends a run already in progress; 0 never times out', async () => {
         const job = addIsolated();
         await service.runJobNow(job.id);
+        const info = service['activeIsolatedGenerations'].get(job.id)!;
         await tick(300_000);
         service.updateJob(job.id, { payload: { timeoutSeconds: 0 } });
-        await tick(5 * 3600_000);
-        expect(service['activeIsolatedGenerations'].has(job.id)).toBe(true);
+        // Exercise the watchdog's elapsed-time check without replaying five
+        // hours of Croner's unrelated calendar polling timers on a slow runner.
+        vi.setSystemTime(Date.now() + 5 * 3600_000);
+        await tick(0);
+        expect(service['activeIsolatedGenerations'].get(job.id)).toBe(info);
+        expect(sentTypes()).toEqual(['generate_response']);
         expect(discord).not.toHaveBeenCalled();
         service.updateJob(job.id, { payload: { timeoutSeconds: null } });
         expect(service.getJob(job.id)?.payload).not.toHaveProperty('timeoutSeconds');

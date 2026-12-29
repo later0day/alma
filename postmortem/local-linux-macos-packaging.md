@@ -122,3 +122,17 @@ Linux helper/package jobs, target architectures, timeouts, native-module
 loads, signing checks, DMG mount and three real bundled starts remain
 unchanged. A local physical-Mac acceptance may supplement the hosted job;
 it must not be reported as a hosted CI pass.
+
+## Long simulated time in the cron timeout fixture
+
+The first macOS 15 Intel unit run reached the full suite and passed 9,416
+tests, but the live cron-limit case exceeded its five-second test budget.
+It advanced fake timers through five hours to check an unlimited run. That
+also replayed the daily calendar schedule's Croner polling callbacks, which
+the watchdog assertion does not need.
+
+Jump the fake wall clock for this long interval, then run the existing
+watchdog/async flush. Retain the original default-limit restoration and
+failure assertion, and also require the exact original generation and a
+single dispatch to survive the unlimited interval. The test timeout and
+production cron behavior stay unchanged.
