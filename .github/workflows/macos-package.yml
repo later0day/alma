@@ -2,6 +2,21 @@ name: macOS packages
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_arm_runner:
+        description: Native arm64 acceptance runner
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
+      macos_intel_runner:
+        description: Native Intel acceptance runner
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
   push:
     branches: [dev, main, 'integrate/full-linux-macos-*']
     paths:
@@ -186,9 +201,9 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-26
+            runner: ${{ inputs.macos_arm_runner || 'macos-15' }}
           - arch: amd64
-            runner: macos-26-intel
+            runner: ${{ inputs.macos_intel_runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
         with:

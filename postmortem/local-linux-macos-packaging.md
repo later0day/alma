@@ -100,3 +100,25 @@ are not represented as new passing tests or fixed by changing production
 UI controls. Existing native ledger/message-motion fences and the changed
 Herdr view-mode checks are verified separately. Linux compilation is not
 a substitute for the native macOS behavioral gates.
+
+## Fork enablement and native runner capacity
+
+The 0.4.3193 sync had no Actions runs even though the individual workflow
+API states were `active`. The repository's Actions page showed that GitHub
+had disabled workflows for the entire fork. Re-enable the fork and verify
+that each run belongs to the pushed branch and exact commit; the older
+version's green jobs are not evidence for the update.
+
+After re-enabling, all four Linux macOS packages built successfully. The
+macOS 26 Intel tests instead waited without a runner or any executed step
+and were cancelled after about fifteen minutes. Their scheduler log says
+all hosted runners with that label are busy. This is capacity failure, not
+a failed assertion or a reason to remove the native gates.
+
+Use the supported macOS 15 pools by default and retain macOS 26 as a
+manual choice. Package acceptance now selects arm64 and Intel runners
+independently, using the same typed choice-input pattern as Tests. The
+Linux helper/package jobs, target architectures, timeouts, native-module
+loads, signing checks, DMG mount and three real bundled starts remain
+unchanged. A local physical-Mac acceptance may supplement the hosted job;
+it must not be reported as a hosted CI pass.
