@@ -469,20 +469,23 @@ const SendSkill = "---\n" +
 	"- Do not mail the file, upload it to a file host, or open it in Finder to\n" +
 	"  deliver it: `alma send file` is how the user receives files here.\n" +
 	"\n" +
-	"## Show a live widget\n" +
+	"## Show a live shareable card (widget)\n" +
 	"\n" +
-	"When a picture explains it better than words (a chart, a diagram, a small\n" +
-	"calculator or simulation), write it as one HTML file and run:\n" +
+	"When a visual, report, mockup, or screenshot showcase explains it better than\n" +
+	"words (a chart, a diagram, a screenshot with annotations, a small interactive\n" +
+	"tool), write it as an HTML file and run:\n" +
 	"\n" +
 	"```bash\n" +
 	"alma send widget \"/absolute/path/to/widget.html\" \"Title\"\n" +
 	"```\n" +
 	"\n" +
-	"- The chat draws the page inline, sized to its content and in the app's\n" +
-	"  theme, on the computer and on the phone.\n" +
+	"- The chat draws the page inline inside a shareable card frame (with header,\n" +
+	"  open-in-browser, and one-click web share buttons), on desktop and mobile.\n" +
+	"- You can reference local images/media next to the HTML file (e.g.\n" +
+	"  `<img src=\"./screenshot.png\">`) instead of base64-inlining them; Alma\n" +
+	"  serves and bundles companion assets safely when displaying or sharing.\n" +
 	"- Write a fragment: no `<!DOCTYPE>`, `<html>`, `<head>` or `<body>`.\n" +
-	"  Put styles in a `<style>` and code in a `<script>`. Leave the outer\n" +
-	"  background transparent.\n" +
+	"  Put styles in a `<style>` and code in a `<script>`.\n" +
 	"- Let the content set the height, or give it in pixels. Never use `vh` or\n" +
 	"  `dvh` (`height: 100vh`): inline, the page is as tall as what it holds.\n" +
 	"- Take colours from the app so it fits light and dark: `var(--foreground)`,\n" +

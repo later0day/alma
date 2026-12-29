@@ -39,3 +39,22 @@ backed up before replacement. Install the validated native UI, Go front,
 Node workers and matching Web UI together, quit only after active turns
 finish, then verify data and credential preservation after a normal launch.
 The exact executed results belong in the external task audit.
+
+## First validation findings
+
+The upstream card feature updated Node's managed send-file skill but left
+Go's copy describing the old widget. Keep the existing exact mirror test
+and update Go's text to the canonical Node text, including companion local
+assets. The credential-wait fixture also needs the current "Open log folder"
+label after upstream's wording update; the production wait UI is unchanged.
+
+Initial file-mode and proxy failures came from the validation harness,
+which inherited its private audit umask and provisioning proxy. Test
+children now use the normal 022 umask and isolated proxy-free environments;
+production permissions, proxy settings and assertions are unchanged. Keep
+the initial failing logs alongside the corrected runs.
+
+Repeat network suites in fresh processes. Their process-wide LAN route
+memory intentionally survives successive dials, so `go test -count=3`
+reuses decisions from the previous test iteration. A fresh test process
+per round preserves the production behavior and the original assertions.

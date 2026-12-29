@@ -20,7 +20,7 @@ func TestBkCredentialWaitPanel(t *testing.T) {
 	a.bkOverdue.Store(true) // an OS prompt is not a timed-out server
 	tt := ui.NewTester(a.View, 1200, 800)
 	tt.Frame()
-	for _, s := range []string{"Waiting for system credential-store authorization", "Retry", "Open Log Folder"} {
+	for _, s := range []string{"Waiting for system credential-store authorization", "Retry", "Open log folder"} {
 		if !tt.HasText(s) {
 			t.Fatalf("missing %q: %v", s, tt.Texts())
 		}
