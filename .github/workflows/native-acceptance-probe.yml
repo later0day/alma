@@ -1,0 +1,53 @@
+name: Native arm64 acceptance pool probe
+
+on:
+  push:
+    branches: [experiment/native-acceptance-3193-20261229T235302Z]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-acceptance-3193-xcode27
+  cancel-in-progress: true
+
+jobs:
+  accept:
+    name: Accept current arm64 artifact on xcode-27
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 28bfac42f5e90042679a0bd68d37e3092065551c
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-full-arm64
+          run-id: 52602319305
+          github-token: ${{ github.token }}
+          path: build/accept
+      - name: Verify the existing Linux artifact on a real Apple Silicon runner
+        env:
+          TARGET_ARCH: arm64
+          DO_NOT_TRACK: '1'
+          DISABLE_TELEMETRY: '1'
+          DISABLE_ERROR_REPORTING: '1'
+          OTEL_SDK_DISABLED: 'true'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: env GITHUB_SHA=28bfac42f5e90042679a0bd68d37e3092065551c python3 scripts/ci/accept-macos-package.py build/accept
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-arm64-acceptance-xcode-27
+          path: |
+            build/accept/acceptance/checks.json
+            build/accept/acceptance/summary.json
+            build/accept/acceptance/failure.json
+            build/accept/acceptance/selftest-*/report.json
+            build/accept/acceptance/selftest-*/server.log
+          if-no-files-found: error
+          retention-days: 7
