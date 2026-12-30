@@ -10,7 +10,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HerdrArchive, resumableAgentOf } from './archive';
 
 const TESTDATA = path.join(__dirname, '..', '..', 'server-go', 'internal', 'herdr', 'testdata');
@@ -98,25 +98,39 @@ function runCase(c: Json, dir: string): unknown {
 }
 
 describe('archive golden', () => {
-    it('matches archive-golden.jsonl', () => {
-        const cases = JSON.parse(fs.readFileSync(path.join(TESTDATA, 'archive-cases.json'), 'utf8')).cases as Json[];
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'archive-')));
-        const lines: string[] = [];
+    const cases = JSON.parse(fs.readFileSync(path.join(TESTDATA, 'archive-cases.json'), 'utf8')).cases as Json[];
+    const update = process.env.HERDR_GOLDEN_UPDATE === '1';
+    const want = update ? [] : fs.readFileSync(GOLDEN, 'utf8').trimEnd().split('\n');
+    const lines = new Map<number, string>();
+    let root: string | undefined;
+    beforeAll(() => {
+        if (!update) expect(cases.length).toBe(want.length);
+        root = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'archive-')));
+    });
+    afterAll(() => {
         try {
-            for (let i = 0; i < cases.length; i++) {
-                const dir = path.join(root, 'c' + i);
-                fs.mkdirSync(dir);
-                lines.push(JSON.stringify({ name: cases[i].name, out: runCase(cases[i], dir) }));
+            if (update && lines.size === cases.length) {
+                fs.writeFileSync(GOLDEN, cases.map((_, i) => lines.get(i)!).join('\n') + '\n');
             }
         } finally {
-            fs.rmSync(root, { recursive: true, force: true });
+            if (root) fs.rmSync(root, { recursive: true, force: true });
         }
-        if (process.env.HERDR_GOLDEN_UPDATE === '1') {
-            fs.writeFileSync(GOLDEN, lines.join('\n') + '\n');
-            return;
-        }
-        const want = fs.readFileSync(GOLDEN, 'utf8').trimEnd().split('\n');
-        expect(lines.length).toBe(want.length);
-        for (let i = 0; i < lines.length; i++) expect(lines[i], cases[i].name).toBe(want[i]);
+    });
+
+    cases.forEach((c, i) => {
+        // The cap case persists over 2,000 real snapshots. Give that disk-I/O
+        // case its own bounded budget; the other cases keep the default 5 s.
+        const timeout = (c.ops as Json[]).some(op => op.op === 'hideMany') ? 15_000 : undefined;
+        it(
+            c.name,
+            () => {
+                const dir = path.join(root!, 'c' + i);
+                fs.mkdirSync(dir);
+                const line = JSON.stringify({ name: c.name, out: runCase(c, dir) });
+                lines.set(i, line);
+                if (!update) expect(line, c.name).toBe(want[i]);
+            },
+            timeout
+        );
     });
 });

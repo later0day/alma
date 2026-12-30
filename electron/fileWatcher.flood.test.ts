@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildFileTree, buildFileTreeShared, markFileTreeDirty, workspaceFileWatcher, type FileChangeEvent, type FileTreeNode } from './fileWatcher';
 
 const dirs: string[] = [];
@@ -18,10 +18,12 @@ function count(nodes: FileTreeNode[]): number {
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-afterEach(() => {
+function cleanup(): void {
     workspaceFileWatcher.stopAll();
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
-});
+}
+afterEach(cleanup);
+afterAll(cleanup);
 
 describe('file tree under a large workspace', () => {
     it('stops at the entry budget instead of walking everything', async () => {
@@ -51,17 +53,27 @@ describe('file tree under a large workspace', () => {
 // arrived only after several seconds, so all four cases failed on origin/main,
 // while mac1 passed them. Check `df -h ~` before reading a red here as a regression.
 describe('watcher flood', () => {
-    it('collapses thousands of new files into a bounded number of events', async () => {
-        const dir = tempWorkspace(0);
-        const events: FileChangeEvent[] = [];
-        workspaceFileWatcher.startWatching('flood-ws', dir, event => events.push(event));
-        await wait(300);
-        for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(dir, `n${i}.txt`), 'x');
-        await wait(2500);
-        expect(events.length).toBeGreaterThan(0);
-        expect(events.length).toBeLessThan(600);
-        expect(events.at(-1)?.path).toBe('');
-    }, 15_000);
+    describe('new-file burst', () => {
+        let staged: string;
+        beforeEach(() => {
+            // Prepare the contents outside the watched tree and delivery
+            // deadline. Moving them in still creates 3,000 distinct paths and
+            // real OS events, without timing 3,000 content writes as delivery.
+            staged = tempWorkspace(3000);
+        }, 30_000);
+
+        it('collapses thousands of new files into a bounded number of events', async () => {
+            const dir = tempWorkspace(0);
+            const events: FileChangeEvent[] = [];
+            workspaceFileWatcher.startWatching('flood-ws', dir, event => events.push(event));
+            await wait(300);
+            for (let i = 0; i < 3000; i++) fs.renameSync(path.join(staged, `f${i}.txt`), path.join(dir, `n${i}.txt`));
+            await wait(2500);
+            expect(events.length).toBeGreaterThan(0);
+            expect(events.length).toBeLessThan(600);
+            expect(events.at(-1)?.path).toBe('');
+        }, 15_000);
+    });
 
     it('keeps refreshing during a flood that never goes quiet', async () => {
         const dir = tempWorkspace(0);

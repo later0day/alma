@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 vi.mock('../database-sqlite', () => ({ databaseService: {} }));
 
-import { ChromeRelayManager, chromeRelayManager } from './chromeRelayManager';
+import { ChromeRelayManager, chromeRelayManager, type ChromeRelayManagerOptions } from './chromeRelayManager';
 import { chromeRelayCloseTabTool } from './chromeRelay';
 
 /** Just enough of a ws socket: readyState, send, close (which emits close later, like ws). */
@@ -71,8 +71,23 @@ describe('chromeRelayManager connection replacement', () => {
 });
 
 describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning', () => {
+    const managers: ChromeRelayManager[] = [];
+    const makeManager = (options: ChromeRelayManagerOptions = {}) => {
+        const manager = new ChromeRelayManager(options);
+        managers.push(manager);
+        return manager;
+    };
+    beforeEach(() => {
+        vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    });
+    afterEach(() => {
+        for (const manager of managers.splice(0)) manager.dispose();
+        chromeRelayManager.dispose();
+        vi.useRealTimers();
+    });
+
     it('evicts stale/unresponsive socket when heartbeat pings go unanswered and rejects pending immediately', async () => {
-        const mgr = new ChromeRelayManager({
+        const mgr = makeManager({
             requestTimeoutMs: 5_000,
             heartbeatIntervalMs: 25,
             pongTimeoutMs: 40,
@@ -84,6 +99,9 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
         expect(mgr.isConnected()).toBe(true);
 
         const pending = mgr.sendRequest('tabs.list').catch((e: Error) => e.message);
+        await vi.advanceTimersByTimeAsync(40);
+        expect(mgr.isConnected()).toBe(true);
+        await vi.advanceTimersByTimeAsync(60);
         const errMsg = await pending;
         expect(errMsg).toContain('unresponsive');
         expect(mgr.isConnected()).toBe(false);
@@ -96,7 +114,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
     });
 
     it('keeps connection alive when extension answers server ping with pong', async () => {
-        const mgr = new ChromeRelayManager({
+        const mgr = makeManager({
             requestTimeoutMs: 5_000,
             heartbeatIntervalMs: 25,
             pongTimeoutMs: 60,
@@ -115,7 +133,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
             }
         };
         mgr.handleConnection(asWs(ws));
-        await new Promise(r => setTimeout(r, 110));
+        await vi.advanceTimersByTimeAsync(110);
         expect(pongs).toBeGreaterThanOrEqual(1);
         expect(mgr.isConnected()).toBe(true);
         mgr.dispose();
@@ -123,7 +141,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
 
     it('detects stale socket immediately on isConnected() and sendRequest() via clock ceiling', async () => {
         let now = 1_000_000;
-        const mgr = new ChromeRelayManager({
+        const mgr = makeManager({
             heartbeatIntervalMs: -1,
             pongTimeoutMs: -1,
             livenessTimeoutMs: 45_000,
@@ -142,7 +160,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
     });
 
     it('immediately rejects sendRequest on synchronous throw or async send callback error without waiting for timeout', async () => {
-        const mgr = new ChromeRelayManager({ requestTimeoutMs: 5_000, heartbeatIntervalMs: -1, livenessTimeoutMs: -1 });
+        const mgr = makeManager({ requestTimeoutMs: 5_000, heartbeatIntervalMs: -1, livenessTimeoutMs: -1 });
 
         // Synchronous throw
         const wsThrow = new FakeSocket();
@@ -165,7 +183,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
     });
 
     it('probes liveness on request timeout and evicts unresponsive socket so subsequent requests fail fast', async () => {
-        const mgr = new ChromeRelayManager({
+        const mgr = makeManager({
             requestTimeoutMs: 30,
             heartbeatIntervalMs: 10_000,
             pongTimeoutMs: 10_000,
@@ -175,18 +193,20 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
         const ws = new FakeSocket();
         mgr.handleConnection(asWs(ws));
 
-        await expect(mgr.sendRequest('tabs.list')).rejects.toThrow('Request timed out after 30ms: tabs.list');
+        const timeout = expect(mgr.sendRequest('tabs.list')).rejects.toThrow('Request timed out after 30ms: tabs.list');
+        await vi.advanceTimersByTimeAsync(30);
+        await timeout;
         expect(ws.sent.some(m => JSON.parse(m).type === 'ping')).toBe(true);
 
         // Wait past probeTimeoutMs so dead socket is evicted
-        await new Promise(r => setTimeout(r, 80));
+        await vi.advanceTimersByTimeAsync(80);
         expect(mgr.isConnected()).toBe(false);
         await expect(mgr.sendRequest('tabs.list')).rejects.toThrow('Chrome extension is not connected');
         mgr.dispose();
     });
 
     it('defensively prunes closed tabId from attachedTabs immediately on tabs.close success', async () => {
-        const mgr = new ChromeRelayManager({ heartbeatIntervalMs: -1, livenessTimeoutMs: -1 });
+        const mgr = makeManager({ heartbeatIntervalMs: -1, livenessTimeoutMs: -1 });
         const ws = new FakeSocket();
         mgr.handleConnection(asWs(ws));
         mgr.handleMessage({ type: 'status', attachedTabs: [757718892, 100] }, asWs(ws));
@@ -202,7 +222,7 @@ describe('ChromeRelayManager liveness, write failures, and attachedTabs pruning'
     });
 
     it('prunes closed tabId from goState mirror on tabs.close success in go mode', async () => {
-        const mgr = new ChromeRelayManager();
+        const mgr = makeManager();
         mgr.useGoServer(async body => {
             const b = body as Record<string, unknown>;
             if (b.op === 'state') return { seq: 1, connected: true, attachedTabs: [757718892, 42] };

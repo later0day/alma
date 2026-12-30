@@ -53,6 +53,7 @@ describe('replaced pairing code', () => {
     // An initiator and a responder wired straight to each other.
     function pair(responder: { code: string; retired?: boolean }, tamper?: (msg: string) => string) {
         const errors: string[] = [];
+        const incoming: Promise<void>[] = [];
         let toResponder: (data: Uint8Array | string) => void = () => {};
         const initiator = new E2ESession({
             role: 'initiator',
@@ -66,25 +67,32 @@ describe('replaced pairing code', () => {
             role: 'responder',
             code: responder.code,
             retired: responder.retired,
-            send: data => void initiator.onMessage(typeof data === 'string' && tamper ? tamper(data) : data),
+            send: data => {
+                incoming.push(initiator.onMessage(typeof data === 'string' && tamper ? tamper(data) : data));
+            },
             onReady: () => {},
             onFrame: () => {},
             onError: () => {},
         });
-        toResponder = data => void peer.onMessage(data);
-        return { initiator, errors };
+        toResponder = data => {
+            incoming.push(peer.onMessage(data));
+        };
+        const settle = async () => {
+            // Handling one frame may enqueue its reply on the other peer.
+            while (incoming.length) await Promise.all(incoming.splice(0));
+        };
+        return { initiator, errors, settle };
     }
-    const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 
     it('tells the phone to pair again, with proof', async () => {
-        const { initiator, errors } = pair({ code, retired: true });
+        const { initiator, errors, settle } = pair({ code, retired: true });
         await initiator.start();
         await settle();
         expect(errors).toEqual([PAIRING_REPLACED_ERROR]);
     });
 
     it('ignores a "replaced" whose proof does not check out', async () => {
-        const { initiator, errors } = pair({ code, retired: true }, msg => {
+        const { initiator, errors, settle } = pair({ code, retired: true }, msg => {
             const obj = JSON.parse(msg);
             return JSON.stringify({ ...obj, proof: 'A'.repeat(43) });
         });
@@ -94,7 +102,7 @@ describe('replaced pairing code', () => {
     });
 
     it('still pairs with the live code', async () => {
-        const { initiator, errors } = pair({ code });
+        const { initiator, errors, settle } = pair({ code });
         await initiator.start();
         await settle();
         expect(errors).toEqual(['ready']);

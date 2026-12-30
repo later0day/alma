@@ -12,7 +12,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TurnTitles } from './turn-title';
 
 const TESTDATA = path.join(__dirname, '..', '..', 'server-go', 'internal', 'herdr', 'testdata');
@@ -21,7 +21,9 @@ const GOLDEN = path.join(TESTDATA, 'turntitles-golden.jsonl');
 type Json = any;
 
 const flush = async () => {
-    for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
+    // The fake summarizer and queue settle through promises; a new event-loop
+    // turn drains those microtasks without eight unrelated scheduling waits.
+    await new Promise(r => setImmediate(r));
 };
 
 async function runCase(c: Json, dir: string): Promise<unknown> {
@@ -82,6 +84,24 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
 }
 
 describe('turn titles golden', () => {
+    const cases = JSON.parse(fs.readFileSync(path.join(TESTDATA, 'turntitles-cases.json'), 'utf8')).cases as Json[];
+    const update = process.env.HERDR_GOLDEN_UPDATE === '1';
+    const want = update ? [] : fs.readFileSync(GOLDEN, 'utf8').trimEnd().split('\n');
+    const lines = new Map<number, string>();
+    let root: string | undefined;
+    beforeAll(() => {
+        if (!update) expect(cases.length).toBe(want.length);
+        root = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'turntitles-')));
+    });
+    afterAll(() => {
+        try {
+            if (update && lines.size === cases.length) {
+                fs.writeFileSync(GOLDEN, cases.map((_, i) => lines.get(i)!).join('\n') + '\n');
+            }
+        } finally {
+            if (root) fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -91,26 +111,14 @@ describe('turn titles golden', () => {
         vi.restoreAllMocks();
     });
 
-    it('matches turntitles-golden.jsonl', async () => {
-        const cases = JSON.parse(fs.readFileSync(path.join(TESTDATA, 'turntitles-cases.json'), 'utf8')).cases as Json[];
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'turntitles-')));
-        const lines: string[] = [];
-        try {
-            for (let i = 0; i < cases.length; i++) {
-                const dir = path.join(root, 'c' + i);
-                fs.mkdirSync(dir);
-                lines.push(JSON.stringify({ name: cases[i].name, out: await runCase(cases[i], dir) }));
-                vi.clearAllTimers();
-            }
-        } finally {
-            fs.rmSync(root, { recursive: true, force: true });
-        }
-        if (process.env.HERDR_GOLDEN_UPDATE === '1') {
-            fs.writeFileSync(GOLDEN, lines.join('\n') + '\n');
-            return;
-        }
-        const want = fs.readFileSync(GOLDEN, 'utf8').trimEnd().split('\n');
-        expect(lines.length).toBe(want.length);
-        for (let i = 0; i < lines.length; i++) expect(lines[i], cases[i].name).toBe(want[i]);
+    cases.forEach((c, i) => {
+        it(c.name, async () => {
+            const dir = path.join(root!, 'c' + i);
+            fs.mkdirSync(dir);
+            const line = JSON.stringify({ name: c.name, out: await runCase(c, dir) });
+            lines.set(i, line);
+            vi.clearAllTimers();
+            if (!update) expect(line, c.name).toBe(want[i]);
+        });
     });
 });
