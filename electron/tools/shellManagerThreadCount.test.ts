@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countRunningBackgroundShells, killShell, startBackgroundCommand, trackGoBackgroundShell } from './shellManager';
+import { countRunningBackgroundShells, killShell, startBackgroundCommand, trackGoBackgroundShell, waitForShellSnapshot } from './shellManager';
 
 // `alma thread wait` reads a thread with a running background shell as busy:
 // its exit resumes the thread. Node's own shells and the Go server's (told
@@ -11,7 +11,7 @@ describe('countRunningBackgroundShells', () => {
         expect(countRunningBackgroundShells('t-count')).toBe(1);
         expect(countRunningBackgroundShells('t-other')).toBe(0);
         killShell(snap.id);
-        await new Promise(r => setTimeout(r, 500));
+        expect((await waitForShellSnapshot(snap.id, 8000))?.running).toBe(false);
         expect(countRunningBackgroundShells('t-count')).toBe(0);
 
         trackGoBackgroundShell('go-1', 't-count', true);

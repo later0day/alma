@@ -22,3 +22,10 @@ No production timeout, launcher, transport, worktree behavior, CI job,
 assertion or test deadline changes. Keep the original failing logs and
 record fresh-process repetitions and the resulting CI runs in the local
 integration audit.
+
+A separate retry exposed a fixed 500 ms sleep in the thread shell-count
+fixture: the real child had not closed yet, so it still counted as running.
+Reuse `waitForShellSnapshot` to observe the actual close within the existing
+20-second case deadline, and explicitly require a stopped snapshot before
+checking the exact Node/Go thread counts. The production signal escalation
+and background-shell lifecycle are unchanged.
