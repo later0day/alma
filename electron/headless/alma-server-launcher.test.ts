@@ -12,10 +12,14 @@ const LAUNCHER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'alma-s
 
 const FAKE_NODE = `#!/bin/sh
 root=$(cd "$(dirname "$0")/.." && pwd)
-echo "$(cat "$root/VERSION") home=$ALMA_SERVER_HOME versions=\${ALMA_SERVER_VERSIONS:-} supervised=\${ALMA_SERVER_SUPERVISED:-} args=$*" >>"$ALMA_TEST_LOG"
 b=$(cat "$root/behave" 2>/dev/null || echo exit0)
+echo "$(cat "$root/VERSION") home=$ALMA_SERVER_HOME versions=\${ALMA_SERVER_VERSIONS:-} supervised=\${ALMA_SERVER_SUPERVISED:-} args=$*" >>"$ALMA_TEST_LOG"
 case $b in
     install) mv "$ALMA_TEST_PENDING"/* "$ALMA_SERVER_VERSIONS"/ && exit 75 ;;
+    install-after-removal)
+        while [ -d "$root" ]; do sleep 0.01; done
+        mv "$ALMA_TEST_PENDING"/* "$ALMA_SERVER_VERSIONS"/ && exit 75
+        ;;
     sleep)
         trap 'echo term >>"$ALMA_TEST_LOG"; exit 0' TERM
         echo up >>"$ALMA_TEST_LOG"
@@ -149,7 +153,10 @@ describe('alma-server launcher', () => {
     }, 30_000);
 
     it('goes on with a downloaded copy when its own was removed under it', async () => {
-        copy(pkg, '0.4.9', 'install');
+        // Capture the fake server's behavior before announcing its start,
+        // then wait for the removal before asking the supervisor to restart.
+        // The log poll must not race a read from the deleted copy.
+        copy(pkg, '0.4.9', 'install-after-removal');
         copy(path.join(pending, '0.4.2'), '0.4.2', 'exit0');
         const r = await launch(['serve', '--data-dir', data], {}, line => {
             if (line.startsWith('0.4.9')) fs.rmSync(pkg, { recursive: true, force: true });
