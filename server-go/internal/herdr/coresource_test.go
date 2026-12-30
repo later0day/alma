@@ -181,6 +181,17 @@ func csrcRun(t *testing.T, dir string, c any) any {
 		Alive: func(pid float64) bool { return !dead(pid) },
 		Now:   func() float64 { return ccNum(ccGet(getStep(), "now")) },
 	})
+	// FarSleep is a Go-only addition, outside this Node snapshot contract.
+	// Give its separate sleeping-list protocol an immediate, empty answer;
+	// keep every shared machine/process call in the golden unchanged. Its
+	// remote reads, backoff and wake-up behavior have their own farsleep tests.
+	src.Far.exec = func(_ string, line string, timeoutS int) (MachineResult, error) {
+		if line != strings.Replace(farSleepScript, "%s", "", 1) || timeoutS != 15 {
+			t.Errorf("unexpected sleeping-list request: timeout=%d line=%q", timeoutS, line)
+		}
+		return MachineResult{Stdout: []byte("S \n")}, nil
+	}
+	src.Far.async = func(f func()) { f() }
 	settle := func() {
 		for {
 			qmu.Lock()
