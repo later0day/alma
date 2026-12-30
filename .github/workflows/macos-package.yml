@@ -10,7 +10,6 @@ on:
         options:
           - macos-26
           - macos-15
-          - xcode-27
       macos_intel_runner:
         description: Native Intel acceptance runner
         type: choice
