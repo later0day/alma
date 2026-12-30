@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { pinAgentSpawnCwd, remoteAcpAgentScript, remoteAcpEnvLine, remoteAcpExitHint, remoteAcpSshCommand } from './acp-remote-launch';
 
 // The script as ssh's remote side runs it: `sh -c <script>`, under a HOME whose
@@ -77,6 +77,25 @@ describe.skipIf(process.platform === 'win32')('an SSH project runs its agent on 
 });
 
 describe('the ssh process starts in a folder here, the session keeps the host path', () => {
+    let createACPProvider: typeof import('@mcpc-tech/acp-ai-provider').createACPProvider;
+    let sdkModel: { agentProcess?: ReturnType<typeof spawn> } | undefined;
+    let sdkDir: string | undefined;
+
+    beforeAll(async () => {
+        if (process.platform !== 'win32') ({ createACPProvider } = await import('@mcpc-tech/acp-ai-provider'));
+    });
+    afterEach(async () => {
+        const child = sdkModel?.agentProcess;
+        if (child?.pid && child.exitCode === null && child.signalCode === null) {
+            const closed = new Promise<void>(done => child.once('close', () => done()));
+            child.kill();
+            await closed;
+        }
+        sdkModel = undefined;
+        if (sdkDir) fs.rmSync(sdkDir, { recursive: true, force: true });
+        sdkDir = undefined;
+    });
+
     it('swaps the cwd only for the spawn, on every connect', async () => {
         const seen: Array<string | undefined> = [];
         const model = {
@@ -118,13 +137,13 @@ describe('the ssh process starts in a folder here, the session keeps the host pa
 
     it.skipIf(process.platform === 'win32')('the SDK starts an agent with its env, the protocol whole', async () => {
         const env = { KEY: 'made up' };
-        const seen = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acp-seen-')), 'seen');
+        sdkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-seen-'));
+        const seen = path.join(sdkDir, 'seen');
         const agent = `process.stdin.once('data', d => {
             const m = JSON.parse(String(d));
             require('fs').writeFileSync(process.argv[1], process.env.KEY + '|' + m.method);
             console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } }));
         })`;
-        const { createACPProvider } = await import('@mcpc-tech/acp-ai-provider');
         const provider = createACPProvider({
             command: 'sh',
             args: ['-c', remoteAcpAgentScript(os.tmpdir(), process.execPath, ['-e', agent, seen], env)],
@@ -132,8 +151,8 @@ describe('the ssh process starts in a folder here, the session keeps the host pa
         });
         pinAgentSpawnCwd(provider, os.tmpdir(), remoteAcpEnvLine(env));
         const model = provider.languageModel() as unknown as { connectClient(): Promise<void>; agentProcess: ReturnType<typeof spawn> };
+        sdkModel = model;
         await model.connectClient();
-        model.agentProcess.kill();
         expect(fs.readFileSync(seen, 'utf8')).toBe('made up|initialize');
     });
 

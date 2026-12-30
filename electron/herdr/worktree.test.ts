@@ -75,6 +75,13 @@ describe.skipIf(process.platform === 'win32')('makeWorktree (sh + git)', () => {
     let origin: string;
     let repo: string;
     const env = { ...process.env };
+    const pending = new Set<Promise<unknown>>();
+    const make = (opts: Parameters<typeof makeWorktree>[0]) => {
+        const work = makeWorktree(opts);
+        pending.add(work);
+        work.then(() => pending.delete(work), () => pending.delete(work));
+        return work;
+    };
 
     beforeEach(() => {
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-make-')));
@@ -96,7 +103,8 @@ describe.skipIf(process.platform === 'win32')('makeWorktree (sh + git)', () => {
         fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'feature');
         git(repo, 'commit', '-qam', 'feature');
     });
-    afterEach(() => {
+    afterEach(async () => {
+        while (pending.size) await Promise.allSettled([...pending]);
         process.env = { ...env };
         fs.rmSync(root, { recursive: true, force: true });
     });
@@ -109,7 +117,7 @@ describe.skipIf(process.platform === 'win32')('makeWorktree (sh + git)', () => {
         git(other, 'commit', '-qam', 'two');
         git(other, 'push', '-q', 'origin', 'main');
 
-        const made = await makeWorktree({ cwd: path.join(repo, 'src'), base: null, names: ['brave-otter'] });
+        const made = await make({ cwd: path.join(repo, 'src'), base: null, names: ['brave-otter'] });
         expect(made.branch).toBe('brave-otter');
         expect(made.path).toBe(path.join(home, 'alma', 'worktrees', 'app', 'brave-otter'));
         expect(made.cwd).toBe(path.join(made.path, 'src'));
@@ -126,67 +134,76 @@ describe.skipIf(process.platform === 'win32')('makeWorktree (sh + git)', () => {
             git(other, 'push', '-q', 'origin', 'main');
         };
         push('two');
-        const first = await makeWorktree({ cwd: repo, base: null, names: ['first-one'] });
+        const first = await make({ cwd: repo, base: null, names: ['first-one'] });
         expect(fs.readFileSync(path.join(first.path, 'src', 'a.txt'), 'utf8')).toBe('two');
         push('three');
-        const second = await makeWorktree({ cwd: repo, base: 'main', names: ['second-one'] });
+        const second = await make({ cwd: repo, base: 'main', names: ['second-one'] });
         expect(fs.readFileSync(path.join(second.path, 'src', 'a.txt'), 'utf8')).toBe('two');
         // A minute on, it fetches again.
         const fetchHead = path.join(repo, '.git', 'FETCH_HEAD');
         const old = new Date(Date.now() - 2 * 60_000);
         fs.utimesSync(fetchHead, old, old);
-        const third = await makeWorktree({ cwd: repo, base: null, names: ['third-one'] });
+        const third = await make({ cwd: repo, base: null, names: ['third-one'] });
         expect(fs.readFileSync(path.join(third.path, 'src', 'a.txt'), 'utf8')).toBe('three');
     });
 
     it('HEAD starts from the branch checked out; a taken name is skipped', async () => {
         git(repo, 'branch', 'taken-name');
-        const made = await makeWorktree({ cwd: repo, base: 'HEAD', names: ['taken-name', 'calm-fox'] });
+        const made = await make({ cwd: repo, base: 'HEAD', names: ['taken-name', 'calm-fox'] });
         expect(made.branch).toBe('calm-fox');
         expect(fs.readFileSync(path.join(made.path, 'src', 'a.txt'), 'utf8')).toBe('feature');
         // From inside that worktree, the next one is still filed under the repo's name.
-        const next = await makeWorktree({ cwd: made.path, base: 'feature', names: ['quick-owl'] });
+        const next = await make({ cwd: made.path, base: 'feature', names: ['quick-owl'] });
         expect(next.path).toBe(path.join(home, 'alma', 'worktrees', 'app', 'quick-owl'));
         expect(fs.readFileSync(path.join(next.path, 'src', 'a.txt'), 'utf8')).toBe('feature');
     });
 
-    it('quotes preferences on a remote shell and keeps the prefix out of the folder name', async () => {
-        const fork = path.join(root, 'fork.git');
-        git(root, 'init', '--bare', '-b', 'main', fork);
-        git(repo, 'remote', 'add', 'fork', fork);
-        git(repo, 'push', '-q', 'fork', 'feature:release', 'main');
-        const prefs = gitPrefs({ git: { defaultRemote: 'fork', defaultBaseBranch: 'release', branchPrefix: "dev's/$USER/" } });
-        git(repo, 'branch', "dev's/$USER/taken");
-        const made = await makeWorktree({
-            cwd: repo,
-            base: null,
-            machine: 'box',
-            git: prefs,
-            names: ['taken', 'new'],
-            exec: async (_, line) => ({ code: 0, stdout: execFileSync('sh', ['-c', line]) }),
+    describe('with remote preferences', () => {
+        let prefs: ReturnType<typeof gitPrefs>;
+        beforeEach(() => {
+            const fork = path.join(root, 'fork.git');
+            git(root, 'init', '--bare', '-b', 'main', fork);
+            git(repo, 'remote', 'add', 'fork', fork);
+            git(repo, 'push', '-q', 'fork', 'feature:release', 'main');
+            prefs = gitPrefs({ git: { defaultRemote: 'fork', defaultBaseBranch: 'release', branchPrefix: "dev's/$USER/" } });
+            git(repo, 'branch', "dev's/$USER/taken");
         });
-        expect(git(made.path, 'branch', '--show-current')).toBe("dev's/$USER/new");
-        expect(path.basename(made.path)).toBe('new');
-        expect(git(made.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'feature'));
-        const explicit = await makeWorktree({ cwd: repo, base: 'main', git: prefs, names: ['other'] });
-        expect(git(explicit.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+
+        it('quotes preferences on a remote shell and keeps the prefix out of the folder name', async () => {
+            const made = await make({
+                cwd: repo,
+                base: null,
+                machine: 'box',
+                git: prefs,
+                names: ['taken', 'new'],
+                exec: async (_, line) => ({ code: 0, stdout: execFileSync('sh', ['-c', line]) }),
+            });
+            expect(git(made.path, 'branch', '--show-current')).toBe("dev's/$USER/new");
+            expect(path.basename(made.path)).toBe('new');
+            expect(git(made.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'feature'));
+        });
+
+        it('an explicit base overrides the preferred remote branch', async () => {
+            const explicit = await make({ cwd: repo, base: 'main', git: prefs, names: ['other'] });
+            expect(git(explicit.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+        });
     });
 
     it('falls back when a preferred remote, base and prefix folder are unavailable', async () => {
         const prefs = gitPrefs({ git: { defaultRemote: 'gone', defaultBaseBranch: 'missing', branchPrefix: 'main/team/' } });
-        const made = await makeWorktree({ cwd: repo, base: null, git: prefs, names: ['fallback'] });
+        const made = await make({ cwd: repo, base: null, git: prefs, names: ['fallback'] });
         expect(made.branch).toBe('fallback');
         expect(git(made.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
     });
 
     it('a missing base and a folder outside git are errors', async () => {
-        await expect(makeWorktree({ cwd: repo, base: 'nope', names: ['x-y'] })).rejects.toThrow(/no branch “nope”/);
-        await expect(makeWorktree({ cwd: home, base: null, names: ['x-y'] })).rejects.toThrow(/isn’t in a git repository/);
+        await expect(make({ cwd: repo, base: 'nope', names: ['x-y'] })).rejects.toThrow(/no branch “nope”/);
+        await expect(make({ cwd: home, base: null, names: ['x-y'] })).rejects.toThrow(/isn’t in a git repository/);
     });
 
     it('runs on another machine through its exec, as one shell line', async () => {
         const lines: string[] = [];
-        const made = await makeWorktree({
+        const made = await make({
             cwd: repo,
             base: 'main',
             machine: 'box',
@@ -204,7 +221,7 @@ describe.skipIf(process.platform === 'win32')('makeWorktree (sh + git)', () => {
 
     it('puts it in the Worktree folder setting’s folder', async () => {
         const big = path.join(root, 'big drive', 'wt');
-        const made = await makeWorktree({ cwd: repo, base: 'main', worktreesDir: big, names: ['wide-elk'] });
+        const made = await make({ cwd: repo, base: 'main', worktreesDir: big, names: ['wide-elk'] });
         expect(made.path).toBe(path.join(big, 'app', 'wide-elk'));
         expect(fs.readFileSync(path.join(made.path, 'src', 'a.txt'), 'utf8')).toBe('one');
     });
