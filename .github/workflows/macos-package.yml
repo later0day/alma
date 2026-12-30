@@ -6,8 +6,9 @@ on:
       macos_arm_runner:
         description: Native arm64 acceptance runner
         type: choice
-        default: macos-26
+        default: xcode-27
         options:
+          - xcode-27
           - macos-26
           - macos-15
       macos_intel_runner:
@@ -201,7 +202,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: ${{ inputs.macos_arm_runner || 'macos-26' }}
+            runner: ${{ inputs.macos_arm_runner || 'xcode-27' }}
           - arch: amd64
             runner: ${{ inputs.macos_intel_runner || 'macos-26-intel' }}
     steps:
